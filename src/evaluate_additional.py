@@ -1,0 +1,695 @@
+"""Additional face-recognition evaluation; never changes model weights."""
+
+import argparse
+import csv
+import hashlib
+import json
+import multiprocessing as mp
+import platform
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from sklearn.metrics import roc_auc_score
+from threadpoolctl import threadpool_limits
+from tqdm import tqdm
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2))
+
+
+def max_scores(features, indices, prototypes, description):
+    scores = np.empty(len(indices), dtype=np.float64)
+    predictions = np.empty(len(indices), dtype=np.int64)
+
+    for start in tqdm(range(0, len(indices), 2048), desc=description):
+        batch = indices[start:start + 2048]
+        similarities = features[batch] @ prototypes.T
+        predictions[start:start + len(batch)] = similarities.argmax(1)
+        scores[start:start + len(batch)] = np.clip(
+            similarities.max(1), -1, 1,
+        )
+
+    return scores, predictions
+
+
+def threshold_for_fpir(scores, target):
+    ordered = np.sort(
+        np.asarray(scores, dtype=np.float64),
+    )[::-1]
+    allowed = int(np.floor(target * len(ordered)))
+    return float(np.nextafter(ordered[allowed], np.inf))
+
+
+def open_set(data, output):
+    features = np.asarray(data["embeddings"], dtype=np.float32)
+    norms = np.linalg.norm(features, axis=1, keepdims=True)
+
+    if not np.isfinite(features).all() or np.any(norms < 1e-8):
+        raise ValueError("Invalid embeddings.")
+
+    features = features / norms
+    labels = np.asarray(data["labels"], dtype=np.int64)
+    names, paths = data["identities"], data["paths"]
+
+    cal_names = set(data["protocol"]["calibration_identities"])
+    test_names = set(data["protocol"]["evaluation_identities"])
+
+    if (
+        cal_names & test_names
+        or len(cal_names) != 100
+        or len(test_names) != 400
+    ):
+        raise ValueError("Invalid identity split.")
+
+    rng = np.random.default_rng(2026)
+    final_labels = np.array([
+        i for i, name in enumerate(names) if name in test_names
+    ])
+    final_labels = rng.permutation(final_labels)
+
+    enrolled = np.sort(final_labels[:200])
+    unknown = np.sort(final_labels[200:])
+    calibration = np.array([
+        i for i, name in enumerate(names) if name in cal_names
+    ])
+
+    gallery, prototypes, known_queries = {}, [], []
+
+    for label in enrolled:
+        indices = rng.permutation(np.flatnonzero(labels == label))
+
+        if len(indices) <= 5:
+            raise ValueError("Need >5 images per enrolled identity.")
+
+        reference, query = indices[:5], indices[5:]
+        prototype = features[reference].mean(0)
+        norm = np.linalg.norm(prototype)
+
+        if norm < 1e-8:
+            raise ValueError("Zero-length gallery prototype.")
+
+        prototypes.append(prototype / norm)
+        known_queries.extend(query.tolist())
+        gallery[names[label]] = [paths[i] for i in reference]
+
+    prototypes = np.asarray(prototypes)
+    known_queries = np.asarray(known_queries, dtype=np.int64)
+    unknown_queries = np.flatnonzero(np.isin(labels, unknown))
+    calibration_queries = np.flatnonzero(
+        np.isin(labels, calibration)
+    )
+
+    cal_scores, cal_pred = max_scores(
+        features, calibration_queries, prototypes,
+        "Calibrating unknown rejection",
+    )
+    known_scores, known_pred = max_scores(
+        features, known_queries, prototypes,
+        "Searching enrolled people",
+    )
+    unknown_scores, unknown_pred = max_scores(
+        features, unknown_queries, prototypes,
+        "Searching unenrolled people",
+    )
+
+    correct = enrolled[known_pred] == labels[known_queries]
+    points = []
+
+    for target in (0.01, 0.001):
+        threshold = threshold_for_fpir(cal_scores, target)
+        known_accepted = known_scores >= threshold
+        unknown_accepted = unknown_scores >= threshold
+
+        points.append({
+            "target_calibration_fpir": target,
+            "threshold": threshold,
+            "calibration_fpir": float(
+                np.mean(cal_scores >= threshold)
+            ),
+            "evaluation_fpir": float(unknown_accepted.mean()),
+            "unknown_rejection_rate": float(
+                (~unknown_accepted).mean()
+            ),
+            "tpir_rank1": float(
+                (known_accepted & correct).mean()
+            ),
+            "fnir_rank1": float(
+                1 - (known_accepted & correct).mean()
+            ),
+            "known_rejection_rate": float(
+                (~known_accepted).mean()
+            ),
+            "known_wrong_identity_accepted_rate": float(
+                (known_accepted & ~correct).mean()
+            ),
+            "known_unknown_confusion_matrix": [
+                [
+                    int((~unknown_accepted).sum()),
+                    int(unknown_accepted.sum()),
+                ],
+                [
+                    int((~known_accepted).sum()),
+                    int(known_accepted.sum()),
+                ],
+            ],
+        })
+
+    result = {
+        "protocol": "Custom open-set search; fixed 200-person gallery",
+        "enrolled_identities": [names[i] for i in enrolled],
+        "evaluation_unknown_identities": [names[i] for i in unknown],
+        "calibration_unknown_identities": sorted(cal_names),
+        "gallery": gallery,
+        "known_query_images": len(known_queries),
+        "unknown_query_images": len(unknown_queries),
+        "calibration_query_images": len(calibration_queries),
+        "rank1_before_rejection": float(correct.mean()),
+        "known_unknown_score_auc": float(roc_auc_score(
+            np.r_[
+                np.ones(len(known_scores)),
+                np.zeros(len(unknown_scores)),
+            ],
+            np.r_[known_scores, unknown_scores],
+        )),
+        "operating_points": points,
+        "notes": [
+            "Calibration uses separate identities against the same fixed gallery.",
+            "No final query score selects the thresholds.",
+            "FPIR is per unknown search, not pairwise verification FAR.",
+            "TPIR requires acceptance AND the correct rank-1 identity.",
+            "The 2x2 matrix measures known/unknown status, not identity correctness.",
+            "This gallery has 200 people, unlike the earlier 400-person test.",
+        ],
+    }
+
+    write_json(output / "open_set_metrics.json", result)
+
+    with (output / "open_set_predictions.csv").open(
+        "w", newline="",
+    ) as file:
+        writer = csv.writer(file)
+        writer.writerow([
+            "cohort", "path", "true_identity",
+            "best_candidate", "max_cosine",
+        ])
+
+        for cohort, indices, scores, prediction in (
+            (
+                "calibration_unknown",
+                calibration_queries, cal_scores, cal_pred,
+            ),
+            (
+                "evaluation_known",
+                known_queries, known_scores, known_pred,
+            ),
+            (
+                "evaluation_unknown",
+                unknown_queries, unknown_scores, unknown_pred,
+            ),
+        ):
+            writer.writerows(
+                (
+                    cohort, paths[i], names[labels[i]],
+                    names[enrolled[p]], float(score),
+                )
+                for i, score, p in zip(indices, scores, prediction)
+            )
+
+    fig, ax = plt.subplots()
+    ax.hist(
+        known_scores, bins=70, density=True,
+        alpha=0.5, label="Enrolled",
+    )
+    ax.hist(
+        unknown_scores, bins=70, density=True,
+        alpha=0.5, label="Unenrolled",
+    )
+    ax.axvline(
+        points[1]["threshold"], linestyle="--", color="black",
+        label="Threshold calibrated for FPIR=0.1%",
+    )
+    ax.set(
+        xlabel="Maximum gallery cosine similarity",
+        ylabel="Density",
+        title="Open-set identification",
+    )
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(output / "open_set_scores.png", dpi=180)
+    plt.close(fig)
+
+    print("\nOPEN-SET RESULTS")
+    for point in points:
+        print(
+            f"Calibration target FPIR="
+            f"{point['target_calibration_fpir']:.2%} | "
+            f"Final FPIR={point['evaluation_fpir']:.3%} | "
+            f"Unknown rejected="
+            f"{point['unknown_rejection_rate']:.2%} | "
+            f"Correctly identified and accepted="
+            f"{point['tpir_rank1']:.2%}"
+        )
+
+
+def confidence_intervals(metrics_directory, output):
+    with (metrics_directory / "identity_metrics.csv").open() as file:
+        rows = list(csv.DictReader(file))
+
+    support = np.array([
+        int(row["query_images"]) for row in rows
+    ])
+    recall = np.array([float(row["recall"]) for row in rows])
+    f1 = np.array([float(row["f1"]) for row in rows])
+    correct = np.rint(recall * support)
+
+    rng = np.random.default_rng(2026)
+    rank1_samples, f1_samples = [], []
+
+    for _ in tqdm(
+        range(20), desc="Identity bootstrap: 2,000 resamples",
+    ):
+        indices = rng.integers(
+            len(rows), size=(100, len(rows)),
+        )
+        rank1_samples.extend(
+            (
+                correct[indices].sum(1)
+                / support[indices].sum(1)
+            ).tolist()
+        )
+        f1_samples.extend(f1[indices].mean(1).tolist())
+
+    result = {
+        "method": "Percentile bootstrap; identities resampled as clusters",
+        "resamples": 2000,
+        "rank1": float(correct.sum() / support.sum()),
+        "rank1_ci95": np.percentile(
+            rank1_samples, [2.5, 97.5],
+        ).tolist(),
+        "macro_f1": float(f1.mean()),
+        "macro_f1_ci95": np.percentile(
+            f1_samples, [2.5, 97.5],
+        ).tolist(),
+        "scope": (
+            "Earlier 400-person closed-set evaluation; "
+            "conditional on its fixed gallery and predictions"
+        ),
+        "limitation": (
+            "Does not include uncertainty from retraining "
+            "or choosing different gallery photos."
+        ),
+    }
+
+    write_json(output / "confidence_intervals.json", result)
+    print(
+        "\nCONFIDENCE INTERVALS\n"
+        + json.dumps(result, indent=2)
+    )
+
+
+def init_quality_worker():
+    import cv2
+    cv2.setNumThreads(1)
+
+
+def image_quality(path):
+    import cv2
+    from PIL import Image
+
+    with Image.open(path) as image:
+        rgb = np.asarray(
+            image.convert("RGB").resize(
+                (112, 112), Image.Resampling.BILINEAR,
+            )
+        )
+
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    return (
+        float(cv2.Laplacian(gray, cv2.CV_64F).var()),
+        float(gray.mean()),
+    )
+
+
+def quality_batches(pool, paths, root, description):
+    with tqdm(
+        total=len(paths), desc=description, unit="img",
+    ) as progress:
+        for start in range(0, len(paths), 512):
+            batch = [
+                str(root / path)
+                for path in paths[start:start + 512]
+            ]
+            for result in pool.map(
+                image_quality, batch, chunksize=16,
+            ):
+                progress.update(1)
+                yield result
+
+
+def quality_analysis(data, metrics_directory, output, workers):
+    root = Path(data["signature"]["image_root"])
+    calibration = set(
+        data["protocol"]["calibration_identities"]
+    )
+    calibration_paths = [
+        path for path in data["paths"]
+        if Path(path).parent.name in calibration
+    ]
+
+    with (
+        metrics_directory / "identification_predictions.csv"
+    ).open() as file:
+        queries = list(csv.DictReader(file))
+
+    with ProcessPoolExecutor(
+        max_workers=workers,
+        initializer=init_quality_worker,
+        mp_context=mp.get_context("spawn"),
+    ) as pool:
+        cal_quality = np.asarray(list(quality_batches(
+            pool, calibration_paths, root,
+            "Calibration image quality",
+        )))
+
+        blur_low, blur_high = np.percentile(
+            cal_quality[:, 0], [25, 75],
+        )
+        dark, bright = np.percentile(
+            cal_quality[:, 1], [10, 90],
+        )
+
+        bins = {
+            name: [0, 0] for name in (
+                "blur_low", "blur_medium", "blur_high",
+                "dark", "normal", "bright",
+            )
+        }
+
+        with (output / "query_image_quality.csv").open(
+            "w", newline="",
+        ) as file:
+            writer = csv.writer(file)
+            writer.writerow([
+                "path", "laplacian_variance",
+                "brightness", "correct_rank1",
+            ])
+
+            measurements = quality_batches(
+                pool,
+                [row["path"] for row in queries],
+                root,
+                "Evaluation image quality",
+            )
+
+            for row, (blur, brightness) in zip(
+                queries, measurements,
+            ):
+                correct = int(
+                    row["true_identity"]
+                    == row["predicted_identity"]
+                )
+                sharpness_bin = (
+                    "blur_low" if blur < blur_low
+                    else "blur_high" if blur > blur_high
+                    else "blur_medium"
+                )
+                light_bin = (
+                    "dark" if brightness < dark
+                    else "bright" if brightness > bright
+                    else "normal"
+                )
+
+                for name in (sharpness_bin, light_bin):
+                    bins[name][0] += correct
+                    bins[name][1] += 1
+
+                writer.writerow([
+                    row["path"], blur, brightness, correct,
+                ])
+
+    result = {
+        "thresholds_calibrated_on_100_identities": {
+            "laplacian_variance_q25": float(blur_low),
+            "laplacian_variance_q75": float(blur_high),
+            "brightness_q10": float(dark),
+            "brightness_q90": float(bright),
+        },
+        "groups": {
+            name: {
+                "images": count,
+                "rank1": correct / count if count else None,
+            }
+            for name, (correct, count) in bins.items()
+        },
+        "notes": [
+            "Quality measured on aligned faces resized to 112x112.",
+            "blur_low means low Laplacian variance: potentially blurrier.",
+            "Accuracy uses earlier 400-person closed-set predictions.",
+            "Descriptive associations; identity and pose can confound them.",
+            "Does not measure original face resolution or pose angles.",
+        ],
+    }
+
+    write_json(output / "quality_metrics.json", result)
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    for ax, names, title in (
+        (
+            axes[0],
+            ["blur_low", "blur_medium", "blur_high"],
+            "Laplacian variance",
+        ),
+        (
+            axes[1],
+            ["dark", "normal", "bright"],
+            "Brightness",
+        ),
+    ):
+        values = [
+            result["groups"][name]["rank1"] for name in names
+        ]
+        ax.bar(
+            names,
+            [
+                100 * value if value is not None else np.nan
+                for value in values
+            ],
+        )
+        ax.set(
+            title=title, ylabel="Rank-1 (%)", ylim=(0, 100),
+        )
+        ax.tick_params(axis="x", labelrotation=15)
+
+    fig.tight_layout()
+    fig.savefig(output / "quality_accuracy.png", dpi=180)
+    plt.close(fig)
+
+    print("\nQUALITY RESULTS\n" + json.dumps(result, indent=2))
+
+
+def speed_benchmark(data, output, device):
+    import torch
+    from PIL import Image
+    from src.models.mobilefacenet import MobileFaceNet
+    from src.data.face_dataset import build_transform
+
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            "CUDA unavailable. Fix LD_LIBRARY_PATH "
+            "or select --device cpu."
+        )
+
+    digest = hashlib.sha256()
+    with open(data["checkpoint"], "rb") as file:
+        for chunk in iter(
+            lambda: file.read(1024 * 1024), b"",
+        ):
+            digest.update(chunk)
+
+    if digest.hexdigest() != data["signature"]["checkpoint_sha256"]:
+        raise RuntimeError(
+            "Checkpoint changed since embedding extraction."
+        )
+
+    checkpoint = torch.load(
+        data["checkpoint"],
+        map_location="cpu",
+        weights_only=False,
+    )
+    weights = checkpoint["model"]
+
+    if weights and all(
+        key.startswith("module.") for key in weights
+    ):
+        weights = {
+            key.removeprefix("module."): value
+            for key, value in weights.items()
+        }
+
+    model = MobileFaceNet(embedding_dim=128)
+    model.load_state_dict(weights, strict=True)
+    model = model.to(device).eval()
+    del checkpoint, weights
+
+    path = (
+        Path(data["signature"]["image_root"])
+        / data["paths"][0]
+    )
+    with Image.open(path) as image:
+        inputs = build_transform(training=False)(
+            image.convert("RGB")
+        ).unsqueeze(0).to(device)
+
+    def synchronize():
+        if device == "cuda":
+            torch.cuda.synchronize()
+
+    timings = []
+
+    with (
+        torch.inference_mode(),
+        torch.autocast(
+            device_type=device,
+            dtype=torch.float16,
+            enabled=device == "cuda",
+        ),
+    ):
+        for _ in tqdm(range(50), desc="Inference warm-up"):
+            model(inputs)
+
+        synchronize()
+        if device == "cuda":
+            torch.cuda.reset_peak_memory_stats()
+
+        for _ in tqdm(
+            range(500), desc="Batch-1 latency measurement",
+        ):
+            synchronize()
+            start = time.perf_counter()
+            model(inputs)
+            synchronize()
+            timings.append(
+                (time.perf_counter() - start) * 1000
+            )
+
+    result = {
+        "device": (
+            torch.cuda.get_device_name(0)
+            if device == "cuda"
+            else platform.processor() or platform.machine()
+        ),
+        "precision": (
+            "mixed FP16/FP32" if device == "cuda" else "FP32"
+        ),
+        "batch_size": 1,
+        "measured_iterations": 500,
+        "mean_latency_ms": float(np.mean(timings)),
+        "median_latency_ms": float(np.median(timings)),
+        "p95_latency_ms": float(np.percentile(timings, 95)),
+        "model_only_images_per_second": float(
+            1000 / np.mean(timings)
+        ),
+        "parameters": sum(
+            parameter.numel()
+            for parameter in model.parameters()
+        ),
+        "model_tensor_mib": sum(
+            value.numel() * value.element_size()
+            for value in model.state_dict().values()
+        ) / 1024**2,
+        "peak_pytorch_allocated_mib": (
+            torch.cuda.max_memory_allocated() / 1024**2
+            if device == "cuda" else None
+        ),
+        "notes": [
+            "Synchronized wall-clock forward latency; resident repeated batch-1 input.",
+            "Excludes image reading, preprocessing, transfers, detection, alignment and gallery search.",
+            "Model-only throughput is not complete-video FPS.",
+            "PyTorch allocation is not total GPU memory usage.",
+            "T4 measurements do not directly predict Jetson performance.",
+        ],
+    }
+
+    write_json(output / "speed_metrics.json", result)
+    print("\nSPEED RESULTS\n" + json.dumps(result, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--mode",
+        choices=["all", "open", "speed", "ci", "quality"],
+        default="all",
+    )
+    parser.add_argument(
+        "--device", choices=["cuda", "cpu"], default="cuda",
+    )
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument(
+        "--base",
+        default="outputs/evaluation/mobilefacenet_long_warmup",
+    )
+    args = parser.parse_args()
+
+    if args.workers < 1:
+        raise ValueError("workers must be >=1")
+
+    import torch
+    torch.set_num_threads(4)
+
+    base = Path(args.base)
+    output = base / "additional"
+    output.mkdir(parents=True, exist_ok=True)
+
+    print("Loading existing embeddings...", flush=True)
+    data = torch.load(
+        base / "test_embeddings.pt",
+        map_location="cpu",
+        weights_only=False,
+    )
+
+    if (
+        data["completed"] != len(data["paths"])
+        or data["completed"] != len(data["embeddings"])
+    ):
+        raise ValueError("Incomplete embeddings.")
+
+    with (base / "metrics" / "metrics.json").open() as file:
+        previous_metrics = json.load(file)
+
+    if previous_metrics["extraction_signature"] != data["signature"]:
+        raise ValueError(
+            "Previous metrics use another embedding extraction."
+        )
+
+    write_json(
+        output / "source_signature.json",
+        data["signature"],
+    )
+
+    with threadpool_limits(limits=4):
+        if args.mode in ("all", "open"):
+            open_set(data, output)
+
+        if args.mode in ("all", "ci"):
+            confidence_intervals(base / "metrics", output)
+
+        if args.mode in ("all", "quality"):
+            quality_analysis(
+                data, base / "metrics", output, args.workers,
+            )
+
+        if args.mode in ("all", "speed"):
+            speed_benchmark(data, output, args.device)
+
+    print("\nResults saved in:", output)
+
+
+if __name__ == "__main__":
+    main()
