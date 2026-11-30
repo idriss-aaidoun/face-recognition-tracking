@@ -38,6 +38,17 @@ embeddings/
 *.pt
 *.pth
 *.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.npz
+*.npy
+*.tar.gz
+/runs/
+**/identification_predictions.csv
+**/identity_metrics.csv
+**/identification_labels.json
+**/gallery.json
 # Editor and OS files
 .vscode/
 .idea/

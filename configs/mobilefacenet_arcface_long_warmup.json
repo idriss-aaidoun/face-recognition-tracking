@@ -1,0 +1,14 @@
+{
+  "architecture": "mobilefacenet_prelu_128",
+  "num_classes": 8631,
+  "batch_size": 128,
+  "epochs": 20,
+  "lr": 0.02,
+  "warmup_steps": 1000,
+  "seed": 42,
+  "split_sha256": "46dc1969226bdb9fd1f98be76603d54e9ef68f01103259ed3b527e6b21c3e704",
+  "normalization": "(RGB_pixel - 127.5) / 128",
+  "margin": 0.5,
+  "scale": 64.0,
+  "margin_warmup_steps": 22092
+}
