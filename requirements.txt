@@ -1,5 +1,5 @@
 # Initial image-identification dependencies; no version pins or hardware-specific builds.
-torch
+torch>=2.6
 torchvision
 huggingface_hub
 Pillow
@@ -9,3 +9,5 @@ matplotlib
 PyYAML
 jupyter
 gradio
+opencv-python>=4.8
+ultralytics>=8.4.211

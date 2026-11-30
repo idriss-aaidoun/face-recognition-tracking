@@ -4,7 +4,23 @@ University deep learning project comparing a small custom CNN trained from scrat
 
 ## Status and scope
 
-Automatic VGGFace2 downloading and extraction, Custom CNN and ResNet18 model construction, and targeted offline model checks are implemented. Splitting, data loaders, and the full training/evaluation workflow are pending. No models have been trained on our identities yet.
+Automatic VGGFace2 downloading and extraction, Custom CNN and ResNet18 model construction, and targeted offline model checks are implemented. Splitting, data loaders, and the full classifier training/evaluation workflow are pending. The baseline classifiers have not been trained on our identities yet. A separate webcam prototype uses locally supplied YOLO and MobileFaceNet checkpoints for aligned face recognition.
+
+## Webcam recognition prototype
+
+See [setup and controls](app/WEBCAM.md) for the mirrored webcam demo, a named-person
+photo library, and five-point face alignment. Place the trained checkpoints locally
+under `checkpoints/`; weights and reference portraits are excluded from Git.
+
+From the repository root, with the dependencies installed:
+
+```powershell
+python -m app.webcam --camera 0 --threshold 0.341
+```
+
+The pipeline uses YOLO boxes, YuNet landmarks, the supplied SVD alignment recipe,
+and MobileFaceNet cosine similarity. It does not implement tracking or liveness
+detection. Synthetic tests verify behavior, not live recognition accuracy.
 
 ## Download VGGFace2
 
@@ -80,12 +96,16 @@ data/splits/              Local split manifests and identity mapping
 notebooks/                Data exploration and results-analysis outlines
 src/data/                 Automatic dataset downloading and extraction
 src/models/               Custom CNN and ResNet18 implementations
+src/data/alignment.py     Five-point SVD alignment and YuNet landmarks
+src/models/mobilefacenet.py  MobileFaceNet embedding inference
 tests/                    Targeted offline model technical checks
 src/train.py              Shared training and validation (pending)
 src/evaluate.py           Held-out metrics and error analysis (pending)
 src/predict.py            Saved-checkpoint image inference (pending)
 src/utils.py              Configuration, seeds, and device selection (pending)
 app/gradio_app.py         Future image-upload demonstration
+app/webcam.py             Aligned webcam face-recognition prototype
+app/assets/               YuNet model and its MIT license
 checkpoints/              Local model artifacts
 outputs/                  Local generated outputs, including inference outputs
 reports/figures/          Future reviewed figures
@@ -105,7 +125,7 @@ python -m pip install -r requirements.txt
 
 On macOS/Linux activate with `source .venv/bin/activate`. Choose an appropriate PyTorch build using its official installation guidance. On this Windows machine the project environment uses the CPU build. Run `python -m src.data.prepare` explicitly to download the dataset.
 
-Training, evaluation, inference, and Gradio modules are placeholders. Dataset downloading works through the command above. Training application commands are pending. Configuration paths are intended to resolve from the repository root. YAML settings are starting configurations, not validated hyperparameters. Derive the class count from the audited mapping before building models. Importing the ResNet18 module does not load or download weights.
+Training, evaluation, `src.predict`, and Gradio modules are placeholders. The webcam prototype runs separately through `python -m app.webcam`. Dataset downloading works through the command above. Training application commands are pending. Configuration paths are intended to resolve from the repository root. YAML settings are starting configurations, not validated hyperparameters. Derive the class count from the audited mapping before building models. Importing the ResNet18 module does not load or download weights.
 
 ## ResNet18 model and data contract
 
