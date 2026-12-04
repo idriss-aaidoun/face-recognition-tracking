@@ -14,6 +14,42 @@ from threadpoolctl import threadpool_limits
 from tqdm import tqdm
 
 
+def validate_extraction(data):
+    features = np.asarray(data["embeddings"], dtype=np.float32)
+    labels = np.asarray(data["labels"], dtype=np.int64)
+    names, paths = data["identities"], data["paths"]
+    calibration = data["protocol"]["calibration_identities"]
+    evaluation = data["protocol"]["evaluation_identities"]
+    if (features.ndim != 2 or features.shape[1] != 128
+            or labels.shape != (len(features),)
+            or len(paths) != len(features) or data["completed"] != len(features)
+            or len(set(names)) != len(names)
+            or set(labels.tolist()) != set(range(len(names)))
+            or len(calibration) != len(set(calibration))
+            or len(evaluation) != len(set(evaluation))
+            or len(calibration) < 2 or len(evaluation) < 5
+            or set(calibration) & set(evaluation)
+            or set(calibration) | set(evaluation) != set(names)):
+        raise ValueError("Invalid extraction or calibration/evaluation partition")
+    if len(set(paths)) != len(paths):
+        raise ValueError("Duplicate image paths")
+    for path, label in zip(paths, labels):
+        parts = path.split("/")
+        if (len(parts) != 2 or parts[0] != names[label]
+                or "\\" in path or ":" in path or ".." in parts
+                or not parts[1] or Path(path).is_absolute()):
+            raise ValueError(f"Invalid image path: {path}")
+    norms = np.linalg.norm(features, axis=1, keepdims=True)
+    if not np.isfinite(features).all() or np.any(norms < 1e-8):
+        raise ValueError("Invalid embeddings")
+    return features / norms, labels, names, paths
+
+
+def negative_pair_count(groups, maximum):
+    lengths = [len(group) for group in groups]
+    return min(maximum, (sum(lengths) ** 2 - sum(n * n for n in lengths)) // 2)
+
+
 def make_pairs(groups, negative_count, seed):
     rng = np.random.default_rng(seed)
     lengths = np.array([len(group) for group in groups])
@@ -104,6 +140,8 @@ def far_threshold(negative_scores, target_far):
     values = np.sort(
         np.asarray(negative_scores, dtype=np.float64),
     )[::-1]
+    if not len(values) or not np.isfinite(values).all() or not 0 <= target_far < 1:
+        raise ValueError("Need finite negative scores and FAR in [0, 1)")
     allowed = int(np.floor(target_far * len(values)))
     return float(np.nextafter(values[allowed], np.inf))
 
@@ -284,33 +322,10 @@ def main():
         args.embeddings, map_location="cpu", weights_only=False,
     )
 
-    features = np.asarray(data["embeddings"], dtype=np.float32)
-    labels = np.asarray(data["labels"], dtype=np.int64)
-    identities, paths = data["identities"], data["paths"]
-
-    if (
-        features.ndim != 2 or features.shape[1] != 128
-        or len(features) != len(labels)
-        or data["completed"] != len(features)
-        or len(paths) != len(features)
-    ):
-        raise ValueError("Invalid or incomplete extraction.")
-
-    norms = np.linalg.norm(features, axis=1, keepdims=True)
-    if not np.isfinite(features).all() or np.any(norms < 1e-8):
-        raise ValueError("Invalid embeddings.")
-    features = features / norms
+    features, labels, identities, paths = validate_extraction(data)
 
     calibration = set(data["protocol"]["calibration_identities"])
     evaluation = set(data["protocol"]["evaluation_identities"])
-
-    if (
-        calibration & evaluation
-        or calibration | evaluation != set(identities)
-        or len(calibration) != 100
-        or len(evaluation) != 400
-    ):
-        raise ValueError("Invalid calibration/evaluation partition.")
 
     cal_labels = [
         i for i, name in enumerate(identities) if name in calibration
@@ -324,13 +339,13 @@ def main():
     with threadpool_limits(limits=4):
         print("Preparing calibration pairs...", flush=True)
         cal_pairs, cal_truth = make_pairs(
-            cal_groups, negative_count=100000, seed=42,
+            cal_groups, negative_count=negative_pair_count(cal_groups, 100000), seed=42,
         )
         cal_scores = pair_scores(features, cal_pairs)
 
         print("Preparing final evaluation pairs...", flush=True)
         test_pairs, test_truth = make_pairs(
-            test_groups, negative_count=200000, seed=43,
+            test_groups, negative_count=negative_pair_count(test_groups, 200000), seed=43,
         )
         test_scores = pair_scores(features, test_pairs)
 
@@ -433,12 +448,13 @@ def main():
     report = {
         "extraction_signature": data["signature"],
         "identity_protocol": data["protocol"],
+        "training_config": data.get("training_config", {}),
         "verification": verification,
         "identification": identification,
         "limitations": [
             "Custom protocol, not an official benchmark reproduction.",
-            "Thresholds selected only on the 100 calibration identities.",
-            "Final metrics use the other 400 identities.",
+            f"Thresholds selected only on {len(calibration)} calibration identities.",
+            f"Final metrics use {len(evaluation)} separate evaluation identities.",
             "Verification samples up to 100 positive pairs per identity.",
             "Pairs are unique but share images and are not independent.",
             "Pair accuracy depends on positive/negative sampling proportions.",

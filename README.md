@@ -14,6 +14,27 @@ The detection results use the Ultralytics validation protocol. Closed-set identi
 
 See [aggregate metrics](reports/metrics.json), the [verification ROC](reports/figures/verification_roc.png), and the [pair-score distributions](reports/figures/similarity_distributions.png).
 
+## Defense experiments
+
+The [experiment guide](docs/DEFENSE_EXPERIMENTS.md) covers the ResNet18 transfer baseline,
+matched margin-warmup ablation, open-set search, confidence intervals, visual errors,
+per-identity performance, model-only latency, and reservation of a new identity cohort.
+The baseline and ablation reuse the existing trainer and recognition evaluation protocol.
+New experiments have **not** been run on the real datasets: aligned images, split metadata,
+and cached embeddings are absent from this checkout. See the [experiment status](reports/defense_results.md)
+and [slide-ready defense](PROJECT_DEFENSE.md). Pending rows are not measured results.
+
+```bash
+# Preview all three training commands without launching training.
+python -m src.defense_experiments --stage train
+# On a CUDA machine with prepared data, execute them.
+python -m src.defense_experiments --stage train --execute
+# Extract, evaluate, run additional analyses, and generate the comparison report.
+python -m src.defense_experiments --stage evaluate --execute
+# Offline checks use generated synthetic images/embeddings, not participant photos.
+python -m unittest discover -s tests -v
+```
+
 ## Reproduce detection
 
 From the repository root, create a Python environment, install Jupyter and open the detection notebook.

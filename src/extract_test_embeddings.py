@@ -14,13 +14,14 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from tqdm import tqdm
 
 from src.data.face_dataset import build_transform
-from src.models.mobilefacenet import MobileFaceNet
+from src.models.recognition import build_model
+from src.data.reserve_cohort import image_digest, validate_cohort
 
 
 class TestFaces(Dataset):
-    def __init__(self, root):
+    def __init__(self, root, identities=None):
         self.root = Path(root)
-        self.identities = sorted(
+        self.identities = sorted(identities) if identities is not None else sorted(
             folder.name for folder in self.root.iterdir()
             if folder.is_dir()
         )
@@ -61,6 +62,9 @@ def main():
         default="checkpoints/mobilefacenet_arcface_long_warmup/best.pt",
     )
     parser.add_argument("--root", default="data/aligned/test")
+    parser.add_argument("--cohort", type=Path,
+                        help="Frozen JSON from src.data.reserve_cohort; overrides --root")
+    parser.add_argument("--train-metadata", default="data/splits/mobilefacenet/metadata.json")
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
@@ -76,15 +80,21 @@ def main():
     torch.set_num_threads(1)
     torch.backends.cudnn.benchmark = True
 
-    dataset = TestFaces(args.root)
-    if len(dataset.identities) != 500 or len(dataset) != 169396:
+    with open(args.train_metadata) as file:
+        train_metadata = json.load(file)
+    cohort = json.loads(args.cohort.read_text()) if args.cohort else None
+    selected = None
+    if cohort:
+        selected = validate_cohort(cohort, train_metadata["class_to_idx"])
+        args.root = cohort["image_root"]
+        if image_digest(Path(args.root), selected) != cohort["image_sha256"]:
+            raise RuntimeError("Reserved images changed since cohort reservation")
+    dataset = TestFaces(args.root, selected)
+    if not cohort and (len(dataset.identities) != 500 or len(dataset) != 169396):
         raise RuntimeError(
             f"Expected 500 identities / 169396 images; "
             f"found {len(dataset.identities)} / {len(dataset)}."
         )
-
-    with open("data/splits/mobilefacenet/metadata.json") as file:
-        train_metadata = json.load(file)
 
     overlap = set(dataset.identities) & set(train_metadata["class_to_idx"])
     if overlap:
@@ -92,6 +102,9 @@ def main():
 
     print("Hashing checkpoint...", flush=True)
     checkpoint_hash = file_hash(args.checkpoint)
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    training_config = checkpoint.get("config", {})
+    architecture = training_config.get("architecture", "mobilefacenet_prelu_128")
 
     manifest_hash = hashlib.sha256()
     for path, label in dataset.samples:
@@ -108,6 +121,11 @@ def main():
         "precision": "CUDA autocast FP16; embeddings normalized in FP32",
         "protocol_seed": 42,
     }
+    if architecture != "mobilefacenet_prelu_128":
+        signature["architecture"] = architecture
+    if cohort:
+        signature["cohort_sha256"] = file_hash(args.cohort)
+        signature["image_sha256"] = cohort["image_sha256"]
 
     identities = list(dataset.identities)
     random.Random(42).shuffle(identities)
@@ -116,6 +134,10 @@ def main():
         "calibration_identities": sorted(identities[:100]),
         "evaluation_identities": sorted(identities[100:]),
     }
+    if cohort:
+        protocol = {key: cohort[key] for key in (
+            "description", "calibration_identities", "evaluation_identities",
+        )}
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
@@ -160,13 +182,11 @@ def main():
             ],
             "identities": dataset.identities,
             "protocol": protocol,
+            "training_config": training_config,
         }, temporary)
         os.replace(temporary, partial)
 
-    print("Loading final MobileFaceNet weights...", flush=True)
-    checkpoint = torch.load(
-        args.checkpoint, map_location="cpu", weights_only=False,
-    )
+    print(f"Loading final {architecture} weights...", flush=True)
 
     normalization = checkpoint.get("config", {}).get("normalization")
     if normalization is not None and normalization != signature["normalization"]:
@@ -185,7 +205,7 @@ def main():
             for key, value in weights.items()
         }
 
-    model = MobileFaceNet(embedding_dim=128)
+    model = build_model(architecture)
     model.load_state_dict(weights, strict=True)
     model = model.cuda().eval()
     del checkpoint, weights
@@ -208,7 +228,8 @@ def main():
     )
 
     print("GPU:", torch.cuda.get_device_name(0))
-    print("Calibration identities: 100 | Final evaluation identities: 400")
+    print(f"Calibration identities: {len(protocol['calibration_identities'])} | "
+          f"Final evaluation identities: {len(protocol['evaluation_identities'])}")
     print("No training or classification head is used.", flush=True)
 
     progress = tqdm(

@@ -18,6 +18,8 @@ from sklearn.metrics import roc_auc_score
 from threadpoolctl import threadpool_limits
 from tqdm import tqdm
 
+from src.evaluate_embeddings import far_threshold, validate_extraction
+
 
 def write_json(path, value):
     path.write_text(json.dumps(value, indent=2))
@@ -39,31 +41,18 @@ def max_scores(features, indices, prototypes, description):
 
 
 def threshold_for_fpir(scores, target):
-    ordered = np.sort(
-        np.asarray(scores, dtype=np.float64),
-    )[::-1]
-    allowed = int(np.floor(target * len(ordered)))
-    return float(np.nextafter(ordered[allowed], np.inf))
+    return far_threshold(scores, target)
 
 
 def open_set(data, output):
-    features = np.asarray(data["embeddings"], dtype=np.float32)
-    norms = np.linalg.norm(features, axis=1, keepdims=True)
-
-    if not np.isfinite(features).all() or np.any(norms < 1e-8):
-        raise ValueError("Invalid embeddings.")
-
-    features = features / norms
-    labels = np.asarray(data["labels"], dtype=np.int64)
-    names, paths = data["identities"], data["paths"]
+    features, labels, names, paths = validate_extraction(data)
 
     cal_names = set(data["protocol"]["calibration_identities"])
     test_names = set(data["protocol"]["evaluation_identities"])
 
     if (
         cal_names & test_names
-        or len(cal_names) != 100
-        or len(test_names) != 400
+        or len(test_names) < 10
     ):
         raise ValueError("Invalid identity split.")
 
@@ -73,8 +62,9 @@ def open_set(data, output):
     ])
     final_labels = rng.permutation(final_labels)
 
-    enrolled = np.sort(final_labels[:200])
-    unknown = np.sort(final_labels[200:])
+    midpoint = len(final_labels) // 2
+    enrolled = np.sort(final_labels[:midpoint])
+    unknown = np.sort(final_labels[midpoint:])
     calibration = np.array([
         i for i, name in enumerate(names) if name in cal_names
     ])
@@ -161,7 +151,7 @@ def open_set(data, output):
         })
 
     result = {
-        "protocol": "Custom open-set search; fixed 200-person gallery",
+        "protocol": f"Custom open-set search; fixed {len(enrolled)}-person gallery",
         "enrolled_identities": [names[i] for i in enrolled],
         "evaluation_unknown_identities": [names[i] for i in unknown],
         "calibration_unknown_identities": sorted(cal_names),
@@ -184,7 +174,7 @@ def open_set(data, output):
             "FPIR is per unknown search, not pairwise verification FAR.",
             "TPIR requires acceptance AND the correct rank-1 identity.",
             "The 2x2 matrix measures known/unknown status, not identity correctness.",
-            "This gallery has 200 people, unlike the earlier 400-person test.",
+            "Half the evaluation identities are enrolled; the others are unknown.",
         ],
     }
 
@@ -297,7 +287,7 @@ def confidence_intervals(metrics_directory, output):
             f1_samples, [2.5, 97.5],
         ).tolist(),
         "scope": (
-            "Earlier 400-person closed-set evaluation; "
+            "Earlier closed-set evaluation; "
             "conditional on its fixed gallery and predictions"
         ),
         "limitation": (
@@ -311,6 +301,83 @@ def confidence_intervals(metrics_directory, output):
         "\nCONFIDENCE INTERVALS\n"
         + json.dumps(result, indent=2)
     )
+
+
+def error_analysis(data, metrics_directory, output):
+    """Export local contact sheets with query, true reference, and predicted reference."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    _, labels, names, paths = validate_extraction(data)
+    root = Path(data["signature"]["image_root"])
+    gallery = json.loads((metrics_directory / "gallery.json").read_text())
+    truth_by_path = {path: names[label] for path, label in zip(paths, labels)}
+    reference_paths = set()
+    for name, references in gallery.items():
+        if len(references) != 5 or any(truth_by_path.get(p) != name for p in references):
+            raise ValueError("Gallery does not match the extraction")
+        reference_paths.update(references)
+    with (metrics_directory / "identification_predictions.csv").open(newline="") as stream:
+        predictions = list(csv.DictReader(stream))
+    seen = set()
+    for row in predictions:
+        path = row["path"]
+        if (truth_by_path.get(path) != row["true_identity"]
+                or path in reference_paths or path in seen
+                or row["true_identity"] not in gallery
+                or row["predicted_identity"] not in gallery
+                or not np.isfinite(float(row["cosine"]))
+                or not -1.00001 <= float(row["cosine"]) <= 1.00001):
+            raise ValueError("Predictions do not match the gallery/extraction")
+        seen.add(path)
+    expected = {p for p, name in truth_by_path.items() if name in gallery} - reference_paths
+    if seen != expected:
+        raise ValueError("Incomplete identification predictions")
+    rng = np.random.default_rng(42)
+    counts, examples = {}, {}
+    for category, correct in (("successes", True), ("failures", False)):
+        rows = [r for r in predictions
+                if (r["true_identity"] == r["predicted_identity"]) == correct]
+        counts[category] = len(rows)
+        selected = rng.choice(len(rows), min(8, len(rows)), replace=False)
+        examples[category] = [rows[int(i)] for i in selected]
+        if not len(selected):
+            (output / f"identification_{category}.png").unlink(missing_ok=True)
+            continue
+        sheet = Image.new("RGB", (660, 190 * len(selected)), "white")
+        draw = ImageDraw.Draw(sheet)
+        for index, row in enumerate(examples[category]):
+            columns = [
+                (row["path"], f"Query: {row['true_identity']}"),
+                (gallery[row["true_identity"]][0], "True gallery reference"),
+                (gallery[row["predicted_identity"]][0],
+                 f"Predicted: {row['predicted_identity']}"),
+            ]
+            for col, (path, title) in enumerate(columns):
+                with Image.open(root / path) as image:
+                    tile = ImageOps.contain(image.convert("RGB"), (150, 140))
+                x, y = col * 220 + 8, index * 190
+                sheet.paste(tile, (x, y + 22))
+                draw.text((x, y + 3), title, fill="black")
+                if col == 0:
+                    draw.text((x, y + 165), f"Cosine: {float(row['cosine']):.3f}", fill="black")
+        sheet.save(output / f"identification_{category}.png")
+    write_json(output / "error_cases.json", {
+        "counts": counts, "examples": examples,
+        "selection": "Seed-42 random sample within successes and failures; at most 8 each",
+        "notes": ["Reference shown is one of five photos, not the averaged prototype.",
+                  "Images and identities stay local; review permission before sharing.",
+                  "Describe visible conditions; images alone do not prove error causes."],
+    })
+    with (metrics_directory / "identity_metrics.csv").open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    values = np.asarray([float(row["recall"]) for row in rows])
+    fig, ax = plt.subplots()
+    ax.hist(values * 100, bins=20, range=(0, 100))
+    ax.set(xlabel="Per-identity recall (%)", ylabel="Number of identities",
+           title="Closed-set performance across identities")
+    fig.tight_layout()
+    fig.savefig(output / "per_identity_recall.png", dpi=180)
+    plt.close(fig)
 
 
 def init_quality_worker():
@@ -434,7 +501,7 @@ def quality_analysis(data, metrics_directory, output, workers):
                 ])
 
     result = {
-        "thresholds_calibrated_on_100_identities": {
+        "thresholds_calibrated_on_separate_identities": {
             "laplacian_variance_q25": float(blur_low),
             "laplacian_variance_q75": float(blur_high),
             "brightness_q10": float(dark),
@@ -450,7 +517,7 @@ def quality_analysis(data, metrics_directory, output, workers):
         "notes": [
             "Quality measured on aligned faces resized to 112x112.",
             "blur_low means low Laplacian variance: potentially blurrier.",
-            "Accuracy uses earlier 400-person closed-set predictions.",
+            "Accuracy uses earlier closed-set predictions.",
             "Descriptive associations; identity and pose can confound them.",
             "Does not measure original face resolution or pose angles.",
         ],
@@ -496,7 +563,7 @@ def quality_analysis(data, metrics_directory, output, workers):
 def speed_benchmark(data, output, device):
     import torch
     from PIL import Image
-    from src.models.mobilefacenet import MobileFaceNet
+    from src.models.recognition import build_model
     from src.data.face_dataset import build_transform
 
     if device == "cuda" and not torch.cuda.is_available():
@@ -532,7 +599,8 @@ def speed_benchmark(data, output, device):
             for key, value in weights.items()
         }
 
-    model = MobileFaceNet(embedding_dim=128)
+    architecture = checkpoint.get("config", {}).get("architecture", "mobilefacenet_prelu_128")
+    model = build_model(architecture)
     model.load_state_dict(weights, strict=True)
     model = model.to(device).eval()
     del checkpoint, weights
@@ -579,6 +647,7 @@ def speed_benchmark(data, output, device):
             )
 
     result = {
+        "architecture": architecture,
         "device": (
             torch.cuda.get_device_name(0)
             if device == "cuda"
@@ -624,7 +693,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--mode",
-        choices=["all", "open", "speed", "ci", "quality"],
+        choices=["all", "open", "speed", "ci", "quality", "errors"],
         default="all",
     )
     parser.add_argument(
@@ -654,11 +723,7 @@ def main():
         weights_only=False,
     )
 
-    if (
-        data["completed"] != len(data["paths"])
-        or data["completed"] != len(data["embeddings"])
-    ):
-        raise ValueError("Incomplete embeddings.")
+    validate_extraction(data)
 
     with (base / "metrics" / "metrics.json").open() as file:
         previous_metrics = json.load(file)
@@ -668,10 +733,10 @@ def main():
             "Previous metrics use another embedding extraction."
         )
 
-    write_json(
-        output / "source_signature.json",
-        data["signature"],
-    )
+    source_path = output / "source_signature.json"
+    if source_path.exists() and json.loads(source_path.read_text()) != data["signature"]:
+        raise ValueError("Additional outputs belong to another extraction; use a new directory")
+    write_json(source_path, data["signature"])
 
     with threadpool_limits(limits=4):
         if args.mode in ("all", "open"):
@@ -684,6 +749,9 @@ def main():
             quality_analysis(
                 data, base / "metrics", output, args.workers,
             )
+
+        if args.mode in ("all", "errors"):
+            error_analysis(data, base / "metrics", output)
 
         if args.mode in ("all", "speed"):
             speed_benchmark(data, output, args.device)
