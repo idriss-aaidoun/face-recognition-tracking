@@ -8,6 +8,7 @@ YOLO11n detects faces. MobileFaceNet converts aligned faces into normalized 128-
 | --- | --- |
 | Install dependencies | [requirements.txt](requirements.txt) |
 | Download VGGFace2 | [src/data/download.py](src/data/download.py) |
+| Download and extract WIDER FACE | [src/data/download_widerface.py](src/data/download_widerface.py) |
 | Extract image archives | [src/data/extract.py](src/data/extract.py) |
 | Verify downloaded image paths | [src/data/verify.py](src/data/verify.py) |
 | Explore images and generate sample grids | [notebooks/01_data_exploration.ipynb](notebooks/01_data_exploration.ipynb), [src/data/explore_images.py](src/data/explore_images.py) |
@@ -185,7 +186,40 @@ The existing server has data in `~/aymane/face-recognition/data` and the updated
 
 ## 8. Train the detector or run the webcam
 
-For YOLO, open `notebooks/face_detection.ipynb`. Place `WIDER_train/images`, `WIDER_val/images` and the `wider_face_split` annotation files under `data/raw/wider_face/`, or set `WIDER_FACE_ROOT`. Run preparation before training/validation. Labels and dataset configuration are generated under `data/processed/wider_yolo/`; training runs go under `outputs/detection/`. Validation expects a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+Download the WIDER FACE training/validation images and annotations before opening the YOLO notebook:
+
+```bash
+python -m src.data.download_widerface
+```
+
+This uses the public [CUHK dataset mirror](https://huggingface.co/datasets/CUHK-CSE/wider_face/tree/833d07e7bf3860f294242312fe95eed0561eeb17/data), pinned to a fixed revision. It downloads about 1.8 GB of archives, checks SHA-256 hashes, safely extracts files, and checks that all 12,880 training and 3,226 validation images match the annotation lists. Archives are cached under `data/source/wider_face/data/`; extracted images and annotations go under `data/raw/wider_face/`:
+
+```text
+data/raw/wider_face/
+??? WIDER_train/images/
+??? WIDER_val/images/
+??? wider_face_split/
+    ??? wider_face_train_bbx_gt.txt
+    ??? wider_face_val_bbx_gt.txt
+```
+
+For a small download check without the image archives:
+
+```bash
+python -m src.data.download_widerface --annotations-only
+```
+
+If the accelerated Hugging Face backend stalls, use the standard HTTP backend (the mode verified for the full local download):
+
+```bash
+HF_HUB_DISABLE_XET=1 python -m src.data.download_widerface
+```
+
+In PowerShell, set `$env:HF_HUB_DISABLE_XET="1"` before the Python command.
+
+The annotations-only check is not sufficient for training. The full command reuses cached downloads; rerunning extraction safely replaces files. Use `--archive-dir` and `--output-dir` to choose other locations, then set `WIDER_FACE_ROOT` to the extracted location before starting Jupyter. No Hugging Face login is required for this public source. Follow the [dataset's usage terms](https://mmlab.ie.cuhk.edu.hk/projects/WIDERFace/index.html).
+
+Open `notebooks/face_detection.ipynb` and run preparation before training/validation. Labels and dataset configuration are generated under `data/processed/wider_yolo/`; training runs go under `outputs/detection/`. Validation expects a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
 
 For the webcam, run on a computer with a camera and graphical desktop:
 
@@ -205,6 +239,7 @@ python -m unittest discover -s tests -t . -v
 
 | Test file | Coverage |
 | --- | --- |
+| [test_widerface_download.py](tests/test_widerface_download.py) | WIDER FACE archive checksums, extraction layout, unsafe ZIP rejection, CRC failure and optional live download |
 | [test_download.py](tests/test_download.py) | Download arguments, authentication and required files; optional live access |
 | [test_data_pipeline.py](tests/test_data_pipeline.py) | Extraction, exploration paths, alignment, incomplete landmarks, splits and normalization |
 | [test_training.py](tests/test_training.py) | Both margin variants, checkpoints, real embedding extraction/resume and evaluation |
@@ -227,6 +262,14 @@ RUN_DATASET_NETWORK_TEST=1 python -m unittest tests.test_download.DownloadTests.
 ```
 
 This checks access to the large archives and downloads only a small filename list. In PowerShell, set `$env:RUN_DATASET_NETWORK_TEST="1"` before the Python command and remove it afterward with `Remove-Item Env:RUN_DATASET_NETWORK_TEST`.
+
+For the WIDER FACE live check (archive metadata plus the small annotation ZIP):
+
+```bash
+RUN_WIDERFACE_NETWORK_TEST=1 python -m unittest tests.test_widerface_download.WiderFaceDownloadTests.test_live_archive_access_and_annotation_download -v
+```
+
+The normal suite keeps this network test disabled. It never downloads the large image ZIPs. The full download command above checks those archives and the extracted dataset.
 
 ## Recorded results and limits
 
