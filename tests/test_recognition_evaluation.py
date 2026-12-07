@@ -13,9 +13,8 @@ from src.evaluate_embeddings import (
     far_threshold, identify, make_pairs, negative_pair_count, validate_extraction, main as evaluate_main,
 )
 from src.evaluate_additional import confidence_intervals, error_analysis, open_set, main as additional_main
-from src.defense_report import report
 from src.models.arcface import ArcFaceHead
-from src.models.recognition import ARCHITECTURES, build_model
+from src.models.mobilefacenet import MobileFaceNet
 
 
 def synthetic_data(root):
@@ -38,24 +37,22 @@ def synthetic_data(root):
 
 
 class RecognitionTests(unittest.TestCase):
-    def test_backbones_support_normalized_embeddings_and_training(self):
+    def test_mobilefacenet_supports_normalized_embeddings_and_training(self):
         torch.set_num_threads(1)
-        for architecture in ARCHITECTURES:
-            with self.subTest(architecture=architecture):
-                torch.manual_seed(42)
-                model = build_model(architecture)
-                head = ArcFaceHead(128, 3)
-                features = model(torch.randn(2, 3, 112, 112))
-                self.assertEqual(tuple(features.shape), (2, 128))
-                torch.testing.assert_close(features.norm(dim=1), torch.ones(2))
-                loss = torch.nn.functional.cross_entropy(head(features, torch.tensor([0, 1])),
-                                                         torch.tensor([0, 1]))
-                loss.backward()
-                self.assertTrue(torch.isfinite(loss))
-                self.assertTrue(any(p.grad is not None and p.grad.abs().sum() > 0
-                                    for p in model.parameters()))
-                restored = build_model(architecture)
-                restored.load_state_dict(model.state_dict(), strict=True)
+        torch.manual_seed(42)
+        model = MobileFaceNet()
+        head = ArcFaceHead(128, 3)
+        features = model(torch.randn(2, 3, 112, 112))
+        self.assertEqual(tuple(features.shape), (2, 128))
+        torch.testing.assert_close(features.norm(dim=1), torch.ones(2))
+        loss = torch.nn.functional.cross_entropy(head(features, torch.tensor([0, 1])),
+                                                 torch.tensor([0, 1]))
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss))
+        self.assertTrue(any(p.grad is not None and p.grad.abs().sum() > 0
+                            for p in model.parameters()))
+        restored = MobileFaceNet()
+        restored.load_state_dict(model.state_dict(), strict=True)
 
     def test_validation_rejects_overlap_duplicate_paths_and_invalid_features(self):
         data = synthetic_data(Path("unused"))
@@ -85,7 +82,7 @@ class RecognitionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 far_threshold(scores, target)
 
-    def test_fresh_cohort_identification_open_set_bootstrap_and_contact_sheets(self):
+    def test_identification_open_set_bootstrap_and_contact_sheets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             data = synthetic_data(root / "images")
@@ -130,10 +127,6 @@ class RecognitionTests(unittest.TestCase):
             for mode in ("open", "ci"):
                 with patch("sys.argv", ["additional", "--base", str(root), "--mode", mode]):
                     additional_main()
-            summary = report({"synthetic software check": root})
-            self.assertIn("50.00%", summary)
-            self.assertIn("bootstrap interval", summary)
-            self.assertIn("final FPIR", summary)
             (root / "additional/source_signature.json").write_text(json.dumps({"different": True}))
             with patch("sys.argv", ["additional", "--base", str(root), "--mode", "open"]):
                 with self.assertRaisesRegex(ValueError, "another extraction"):

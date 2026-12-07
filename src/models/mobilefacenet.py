@@ -91,6 +91,18 @@ class MobileFaceNet(nn.Module):
         return F.normalize(x, p=2, dim=1)
 
 
+def load_recognizer(path, device):
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    config = checkpoint["config"]
+    if config.get("architecture") != "mobilefacenet_prelu_128":
+        raise ValueError("Expected the supplied mobilefacenet_prelu_128 model.")
+    if config.get("normalization") != "(RGB_pixel - 127.5) / 128":
+        raise ValueError("Checkpoint uses an unexpected image normalization.")
+    model = MobileFaceNet(embedding_dim=128)
+    model.load_state_dict(checkpoint["model"], strict=True)
+    return model.to(device).eval()
+
+
 if __name__ == "__main__":
     model = MobileFaceNet().eval()
     with torch.no_grad():

@@ -22,7 +22,7 @@ from torch.utils.data import DataLoader, Sampler
 from tqdm import tqdm
 
 from src.data.face_dataset import FaceDataset
-from src.models.recognition import ARCHITECTURES, build_model
+from src.models.mobilefacenet import MobileFaceNet
 from src.models.arcface import ArcFaceHead
 
 
@@ -119,7 +119,7 @@ def plot_history(history, output):
     ax.plot(epochs, val_loss, marker="o", label="Validation loss")
     ax.set(
         xlabel="Epoch",
-        ylabel="ArcFace cross-entropy loss",
+        ylabel="Cross-entropy loss",
         title="Recognition training and validation",
     )
     ax.grid(alpha=0.3)
@@ -220,8 +220,6 @@ def save_diagnostics(diagnostics, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--architecture", choices=ARCHITECTURES,
-                        default="mobilefacenet_prelu_128")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--workers", type=int, default=8)
@@ -313,10 +311,7 @@ def main():
             "Warm-up must be shorter than the total training budget."
         )
 
-    model = build_model(
-        args.architecture,
-        pretrained=args.architecture == "resnet18_arcface_128" and not args.resume,
-    ).cuda()
+    model = MobileFaceNet(embedding_dim=128).cuda()
     head = ArcFaceHead(
         embedding_dim=128,
         num_classes=metadata["num_classes"],
@@ -355,7 +350,7 @@ def main():
 
     # Include the experiment settings so --resume cannot mix runs.
     config = {
-        "architecture": args.architecture,
+        "architecture": "mobilefacenet_prelu_128",
         "num_classes": metadata["num_classes"],
         "batch_size": args.batch_size,
         "epochs": args.epochs,
@@ -368,8 +363,6 @@ def main():
         "scale": args.scale,
         "margin_warmup_steps": args.margin_warmup_steps,
     }
-    if args.architecture == "resnet18_arcface_128":
-        config["initialization"] = "ImageNet1K_V1; full backbone fine-tuning"
 
     epoch = 0
     next_batch = 0
@@ -456,7 +449,7 @@ def main():
     revision = (subprocess.run(["git", "rev-parse", "HEAD"], cwd=repository,
                                capture_output=True, text=True, check=False)
                 if shutil.which("git") else None)
-    source_files = [Path(__file__), repository / "src/models/recognition.py",
+    source_files = [Path(__file__),
                     repository / "src/models/mobilefacenet.py", repository / "src/models/arcface.py",
                     repository / "src/data/face_dataset.py"]
     environment = {
@@ -470,7 +463,7 @@ def main():
         "determinism": "Seeded; cudnn.benchmark=True; not bitwise deterministic",
     }
     (output / "run_environment.json").write_text(json.dumps(environment, indent=2))
-    print("Architecture:", args.architecture)
+    print("Architecture:", config["architecture"])
     print("GPU:", torch.cuda.get_device_name(0))
     print(f"Training images: {len(train_data):,}")
     print(f"Validation images: {len(val_data):,}")

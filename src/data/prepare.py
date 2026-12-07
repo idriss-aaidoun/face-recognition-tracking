@@ -17,17 +17,11 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
+from src.data.alignment import TEMPLATE, similarity_matrix
+
 
 # Avoid nested OpenCV threads inside the worker pool.
 cv2.setNumThreads(1)
-
-TEMPLATE = np.array([
-    [38.2946, 51.6963],
-    [73.5318, 51.5014],
-    [56.0252, 71.7366],
-    [41.5493, 92.3655],
-    [70.7299, 92.2041],
-], dtype=np.float64) * 2.0
 
 EXPECTED_IMAGES = {
     "train": 3_141_890,
@@ -61,37 +55,6 @@ def get_landmark_csv(split):
 
     os.replace(temporary, target)
     return target
-
-
-def similarity_matrix(source, target):
-    """Fit translation, rotation and uniform scale without reflection."""
-    source_mean = source.mean(axis=0)
-    target_mean = target.mean(axis=0)
-
-    x = source - source_mean
-    y = target - target_mean
-
-    denominator = np.sum(x * x)
-    if denominator < 1e-8:
-        raise ValueError("Degenerate landmarks")
-
-    u, singular_values, vt = np.linalg.svd(x.T @ y)
-
-    correction = np.eye(2)
-    correction[-1, -1] = np.linalg.det(u @ vt)
-
-    rotation = u @ correction @ vt
-    scale = np.sum(
-        singular_values * np.diag(correction)
-    ) / denominator
-
-    if not np.isfinite(scale) or scale <= 0:
-        raise ValueError("Invalid alignment scale")
-
-    linear = scale * rotation
-    translation = target_mean - source_mean @ linear
-
-    return np.column_stack([linear.T, translation])
 
 
 def process_image(row, split, output_root):

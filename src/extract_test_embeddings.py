@@ -14,14 +14,13 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from tqdm import tqdm
 
 from src.data.face_dataset import build_transform
-from src.models.recognition import build_model
-from src.data.reserve_cohort import image_digest, validate_cohort
+from src.models.mobilefacenet import MobileFaceNet
 
 
 class TestFaces(Dataset):
-    def __init__(self, root, identities=None):
+    def __init__(self, root):
         self.root = Path(root)
-        self.identities = sorted(identities) if identities is not None else sorted(
+        self.identities = sorted(
             folder.name for folder in self.root.iterdir()
             if folder.is_dir()
         )
@@ -62,8 +61,6 @@ def main():
         default="checkpoints/mobilefacenet_arcface_long_warmup/best.pt",
     )
     parser.add_argument("--root", default="data/aligned/test")
-    parser.add_argument("--cohort", type=Path,
-                        help="Frozen JSON from src.data.reserve_cohort; overrides --root")
     parser.add_argument("--train-metadata", default="data/splits/mobilefacenet/metadata.json")
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--workers", type=int, default=8)
@@ -82,15 +79,8 @@ def main():
 
     with open(args.train_metadata) as file:
         train_metadata = json.load(file)
-    cohort = json.loads(args.cohort.read_text()) if args.cohort else None
-    selected = None
-    if cohort:
-        selected = validate_cohort(cohort, train_metadata["class_to_idx"])
-        args.root = cohort["image_root"]
-        if image_digest(Path(args.root), selected) != cohort["image_sha256"]:
-            raise RuntimeError("Reserved images changed since cohort reservation")
-    dataset = TestFaces(args.root, selected)
-    if not cohort and (len(dataset.identities) != 500 or len(dataset) != 169396):
+    dataset = TestFaces(args.root)
+    if len(dataset.identities) != 500 or len(dataset) != 169396:
         raise RuntimeError(
             f"Expected 500 identities / 169396 images; "
             f"found {len(dataset.identities)} / {len(dataset)}."
@@ -121,11 +111,6 @@ def main():
         "precision": "CUDA autocast FP16; embeddings normalized in FP32",
         "protocol_seed": 42,
     }
-    if architecture != "mobilefacenet_prelu_128":
-        signature["architecture"] = architecture
-    if cohort:
-        signature["cohort_sha256"] = file_hash(args.cohort)
-        signature["image_sha256"] = cohort["image_sha256"]
 
     identities = list(dataset.identities)
     random.Random(42).shuffle(identities)
@@ -134,10 +119,6 @@ def main():
         "calibration_identities": sorted(identities[:100]),
         "evaluation_identities": sorted(identities[100:]),
     }
-    if cohort:
-        protocol = {key: cohort[key] for key in (
-            "description", "calibration_identities", "evaluation_identities",
-        )}
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
@@ -205,7 +186,9 @@ def main():
             for key, value in weights.items()
         }
 
-    model = build_model(architecture)
+    if architecture != "mobilefacenet_prelu_128":
+        raise ValueError(f"Unsupported architecture: {architecture}")
+    model = MobileFaceNet(embedding_dim=128)
     model.load_state_dict(weights, strict=True)
     model = model.cuda().eval()
     del checkpoint, weights

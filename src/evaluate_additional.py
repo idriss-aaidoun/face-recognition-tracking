@@ -563,7 +563,7 @@ def quality_analysis(data, metrics_directory, output, workers):
 def speed_benchmark(data, output, device):
     import torch
     from PIL import Image
-    from src.models.recognition import build_model
+    from src.models.mobilefacenet import MobileFaceNet
     from src.data.face_dataset import build_transform
 
     if device == "cuda" and not torch.cuda.is_available():
@@ -600,7 +600,9 @@ def speed_benchmark(data, output, device):
         }
 
     architecture = checkpoint.get("config", {}).get("architecture", "mobilefacenet_prelu_128")
-    model = build_model(architecture)
+    if architecture != "mobilefacenet_prelu_128":
+        raise ValueError(f"Unsupported architecture: {architecture}")
+    model = MobileFaceNet(embedding_dim=128)
     model.load_state_dict(weights, strict=True)
     model = model.to(device).eval()
     del checkpoint, weights
