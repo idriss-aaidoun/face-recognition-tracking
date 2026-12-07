@@ -52,7 +52,7 @@ sudo apt-get install -y libgl1
 If you previously installed headless OpenCV, switch builds before installing the merged requirements. The builds share `cv2` and should not coexist:
 
 ```bash
-python -m pip uninstall -y opencv-python-headless opencv-contrib-python-headless
+python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless
 python -m pip install -r requirements.txt
 ```
 
