@@ -48,6 +48,22 @@ python -m pip install -r requirements.txt
 
 On Windows, activate with `.venv\Scripts\Activate.ps1`.
 
+`requirements.txt` covers data preparation, recognition training, evaluation, tests and notebooks. It uses `opencv-python-headless` so a Linux container does not require `libGL.so.1`. If regular OpenCV is already installed on the server, replace it before installing requirements:
+
+```bash
+python -m pip uninstall -y opencv-python opencv-contrib-python
+python -m pip install -r requirements.txt
+```
+
+Keep the server's working CUDA-enabled PyTorch/torchvision installation; the requirements specify minimum versions rather than forcing a replacement. For YOLO training or a webcam on a graphical desktop, install the core requirements first, then switch OpenCV builds:
+
+```bash
+python -m pip uninstall -y opencv-python-headless opencv-contrib-python-headless
+python -m pip install -r requirements-desktop.txt
+```
+
+The OpenCV builds share the `cv2` module and must not coexist. The desktop dependencies include Ultralytics, which requires regular OpenCV. Use a separate desktop environment if the server must remain headless.
+
 ## Prepare VGGFace2
 
 Use authorized dataset access and authenticate with `hf auth login`, then:
@@ -98,7 +114,7 @@ The embedding comparison notebook, `notebooks/02_embedding_comparison.ipynb`, pl
 
 ## Detector notebook
 
-Open `notebooks/face_detection.ipynb`. Put `WIDER_train/images`, `WIDER_val/images` and the `wider_face_split` annotation files under `data/raw/wider_face/`, or set `WIDER_FACE_ROOT`. The notebook converts boxes to YOLO labels, trains YOLO11n and evaluates a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+Install `requirements-desktop.txt` as described above, then open `notebooks/face_detection.ipynb`. Put `WIDER_train/images`, `WIDER_val/images` and the `wider_face_split` annotation files under `data/raw/wider_face/`, or set `WIDER_FACE_ROOT`. The notebook converts boxes to YOLO labels, trains YOLO11n and evaluates a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
 
 The notebook is a reproduction workflow. The original detector was trained on Kaggle; its original per-epoch CSV and loss curves are not present here.
 
