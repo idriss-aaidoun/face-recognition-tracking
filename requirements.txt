@@ -18,6 +18,6 @@ jupyterlab>=4
 PyYAML>=6
 
 # YOLO face detector and webcam demo
-ultralytics>=8.3
+ultralytics>=8.4.211
 
 # Linux containers need libGL.so.1 (Ubuntu package: libgl1). See README.md.

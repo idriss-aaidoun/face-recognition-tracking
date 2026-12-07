@@ -5,6 +5,9 @@ env/
 ENV/
 .python/
 .uv-cache/
+.tools/
+# Local reference portraits, including the standalone prototype's former path
+/known_people/
 # Python and notebooks
 __pycache__/
 *.py[cod]

@@ -257,6 +257,7 @@ python -m unittest discover -s tests -t . -v
 | [test_training.py](tests/test_training.py) | Both margin variants, checkpoints, real embedding extraction/resume and evaluation |
 | [test_recognition_evaluation.py](tests/test_recognition_evaluation.py) | Known expected metrics, calibration thresholds, identity separation and error exports |
 | [test_embedding_notebook.py](tests/test_embedding_notebook.py) | Matched projection samples and figure exports |
+| [test_webcam.py](tests/test_webcam.py) | Reference matching, image preprocessing, box clipping, YuNet and optional local checkpoint checks |
 | [test_webcam_loading.py](tests/test_webcam_loading.py) | Checkpoint and preprocessing compatibility |
 
 The tests generate tiny image fixtures and temporary models; they do not overwrite project data. The GPU test runs automatically when CUDA is available. To run it alone:
@@ -273,7 +274,7 @@ For the YOLO CUDA/AMP check on the server:
 env LD_LIBRARY_PATH=/lib/x86_64-linux-gnu python -m unittest tests.test_yolo_training.YoloTrainingTests.test_cuda_yolo_training_validation_and_checkpoint_reload -v
 ```
 
-This test trains YOLO11n for one epoch on generated box images, validates, saves and reloads checkpoints, and runs inference. It checks finite losses and changed parameters rather than a minimum mAP. The fixture starts from the installed architecture YAML; it does not fetch pretrained weights. Depending on the installed Ultralytics version, its own GPU AMP compatibility probe may fetch a small model. The test checks AdamW optimizer step counts and changes across all trainable tensors, and prints the initial/final AMP loss scale. The CUDA fixture has 256 training images and sets nominal batch size to 2, matching its minibatch size. This permits an optimizer attempt every minibatch while AMP adjusts its loss scale. Full training retains nominal batch size 64; the CLI exposes it as `--nominal-batch-size`. It must finish with `OK` without being skipped. CPU smoke training has been verified locally; CUDA YOLO training still needs this server check.
+This test trains YOLO11n for one epoch on generated box images, validates, saves and reloads checkpoints, and runs inference. It checks finite losses and changed parameters rather than a minimum mAP. The fixture starts from the installed architecture YAML; it does not fetch pretrained weights. Depending on the installed Ultralytics version, its own GPU AMP compatibility probe may fetch a small model. The test checks AdamW optimizer step counts and changes across all trainable tensors, and prints the initial/final AMP loss scale. The CUDA fixture has 256 training images and sets nominal batch size to 2, matching its minibatch size. This permits an optimizer attempt every minibatch while AMP adjusts its loss scale. Full training retains nominal batch size 64; the CLI exposes it as `--nominal-batch-size`. It must finish with `OK` without being skipped. CPU smoke training passed locally, and the CUDA/AMP smoke test passed on the team's Tesla T4 with 122 AdamW updates and 250 changed trainable tensors. This does not reproduce full-dataset accuracy.
 
 For the live dataset-access check after `hf auth login`:
 
