@@ -6,6 +6,10 @@ from pathlib import Path
 
 
 def extract_archive(archive_path: Path, destination: Path) -> None:
+    """Stream a gzip tar archive to disk with the data extraction filter.
+
+    The filter rejects unsafe archive paths and links. Missing files and
+    extraction errors propagate; the source archive is retained for retries."""
     if not archive_path.is_file():
         raise FileNotFoundError(archive_path)
 
@@ -26,6 +30,7 @@ def extract_archive(archive_path: Path, destination: Path) -> None:
 
 
 def main() -> None:
+    """Extract the requested VGGFace2 split archives into data/raw by default."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--archive-dir",

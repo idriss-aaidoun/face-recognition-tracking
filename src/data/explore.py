@@ -77,6 +77,7 @@ def inspect_list(path):
 
 
 def main():
+    """Summarize locally downloaded filename lists and report training/test identity overlap."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lists-dir", type=Path, default=Path("data/source/meta"))
     parser.add_argument("--output", type=Path, default=Path("outputs/data_exploration"))

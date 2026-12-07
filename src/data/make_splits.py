@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 def main():
+    """Write seeded per-identity train/validation CSVs and metadata without replacing existing splits."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default="data/aligned/train")
     parser.add_argument("--output", default="data/splits/mobilefacenet")

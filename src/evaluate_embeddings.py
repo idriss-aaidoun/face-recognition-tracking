@@ -15,6 +15,11 @@ from tqdm import tqdm
 
 
 def validate_extraction(data):
+    """Validate cached paths, labels, completed rows and identity partitions.
+
+    Return normalized finite nonzero 128D features, labels, identity names
+    and relative image paths. Overlap, duplicate paths and malformed caches
+    raise ValueError before scoring."""
     features = np.asarray(data["embeddings"], dtype=np.float32)
     labels = np.asarray(data["labels"], dtype=np.int64)
     names, paths = data["identities"], data["paths"]
@@ -46,11 +51,16 @@ def validate_extraction(data):
 
 
 def negative_pair_count(groups, maximum):
+    """Cap a requested negative-pair count at the number of unique cross-identity pairs."""
     lengths = [len(group) for group in groups]
     return min(maximum, (sum(lengths) ** 2 - sum(n * n for n in lengths)) // 2)
 
 
 def make_pairs(groups, negative_count, seed):
+    """Return unique index pairs and binary same-person labels using a fixed seed.
+
+    Sample up to 100 genuine pairs per identity and negative_count impostor
+    pairs. Images can appear in multiple pairs, so pair outcomes are correlated."""
     rng = np.random.default_rng(seed)
     lengths = np.array([len(group) for group in groups])
 
@@ -118,6 +128,7 @@ def make_pairs(groups, negative_count, seed):
 
 
 def pair_scores(features, pairs):
+    """Compute clipped cosine scores for indexed pairs of normalized embeddings in batches."""
     scores = np.empty(len(pairs), dtype=np.float64)
 
     for start in tqdm(
@@ -137,6 +148,11 @@ def pair_scores(features, pairs):
 def far_threshold(negative_scores, target_far):
     # Acceptance: cosine >= threshold.
     # Conservative handling of ties at the calibration boundary.
+    """Choose a conservative calibration cutoff for acceptance by score >= threshold.
+
+    At most floor(target_far * number_of_scores) negatives may be accepted.
+    The next representable float above the boundary handles tied scores
+    conservatively. Calibration targets are not guaranteed final error rates."""
     values = np.sort(
         np.asarray(negative_scores, dtype=np.float64),
     )[::-1]
@@ -147,6 +163,7 @@ def far_threshold(negative_scores, target_far):
 
 
 def operating_metrics(truth, scores, threshold):
+    """Compute TAR, FAR, FRR and a [different, same] confusion matrix at a fixed cutoff."""
     prediction = np.asarray(scores, dtype=np.float64) >= threshold
     cm = confusion_matrix(truth, prediction, labels=[0, 1])
     tn, fp, fn, tp = map(int, cm.ravel())
@@ -163,6 +180,11 @@ def operating_metrics(truth, scores, threshold):
 
 
 def identify(features, labels, paths, identities, selected_labels, output):
+    """Write closed-set identification results using five gallery photos per identity.
+
+    A seeded selection creates normalized mean prototypes. Other photos form
+    image-disjoint queries, whose identities are all enrolled. Exports include
+    Rank-1/5, macro metrics, predictions, per-identity metrics and gallery paths."""
     rng = np.random.default_rng(44)
     prototypes, queries, truths, gallery = [], [], [], {}
 
@@ -297,6 +319,7 @@ def identify(features, labels, paths, identities, selected_labels, output):
 
 
 def main():
+    """Calibrate verification thresholds on reserved identities and export final recognition metrics."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--embeddings",

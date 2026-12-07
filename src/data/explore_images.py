@@ -233,6 +233,7 @@ def explore(root="data/raw/test", output="outputs/image_exploration",
 
 
 def main():
+    """Audit a reproducible image sample and save counts, metadata and figure grids."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default="data/raw/test")
     parser.add_argument("--output", default="outputs/image_exploration")

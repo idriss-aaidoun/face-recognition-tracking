@@ -23,6 +23,7 @@ YOLO11n detects faces. MobileFaceNet converts aligned faces into normalized 128-
 | Verification and closed-set identification | [src/evaluate_embeddings.py](src/evaluate_embeddings.py) |
 | Unknown rejection, confidence intervals and visual errors | [src/evaluate_additional.py](src/evaluate_additional.py) |
 | Visualize both embedding spaces | [notebooks/02_embedding_comparison.ipynb](notebooks/02_embedding_comparison.ipynb) |
+| Train YOLO11n from the terminal | [src/train_yolo.py](src/train_yolo.py) |
 | Train and evaluate YOLO11n | [notebooks/face_detection.ipynb](notebooks/face_detection.ipynb) |
 | Run the webcam demo | [app/webcam2.py](app/webcam2.py) |
 | Automated reproducibility checks | [tests/](tests/) |
@@ -196,11 +197,11 @@ This uses the public [CUHK dataset mirror](https://huggingface.co/datasets/CUHK-
 
 ```text
 data/raw/wider_face/
-??? WIDER_train/images/
-??? WIDER_val/images/
-??? wider_face_split/
-    ??? wider_face_train_bbx_gt.txt
-    ??? wider_face_val_bbx_gt.txt
+|-- WIDER_train/images/
+|-- WIDER_val/images/
+`-- wider_face_split/
+    |-- wider_face_train_bbx_gt.txt
+    `-- wider_face_val_bbx_gt.txt
 ```
 
 For a small download check without the image archives:
@@ -220,6 +221,16 @@ In PowerShell, set `$env:HF_HUB_DISABLE_XET="1"` before the Python command.
 The annotations-only check is not sufficient for training. The full command reuses cached downloads; rerunning extraction safely replaces files. Use `--archive-dir` and `--output-dir` to choose other locations, then set `WIDER_FACE_ROOT` to the extracted location before starting Jupyter. No Hugging Face login is required for this public source. Follow the [dataset's usage terms](https://mmlab.ie.cuhk.edu.hk/projects/WIDERFace/index.html).
 
 Open `notebooks/face_detection.ipynb` and run preparation before training/validation. Labels and dataset configuration are generated under `data/processed/wider_yolo/`; training runs go under `outputs/detection/`. Validation expects a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+
+After running the notebook's data-preparation cells, the same training function can be launched directly on the server:
+
+```bash
+python -m src.train_yolo --device 0
+```
+
+Defaults: pretrained `yolo11n.pt`, 50 epochs, batch 8, 640-pixel images, AdamW with initial learning rate 0.002, and two loader workers. Ultralytics may fetch initial weights on first use. Both the notebook and CLI call `src.train_yolo.train_yolo`; changing that function changes both workflows. Existing run directories are protected: use `--output outputs/detection/new_run` for another experiment.
+
+Find `weights/best.pt`, `weights/last.pt`, `results.csv`, `args.yaml` and the generated training/validation figures under the chosen run directory. `results.csv` contains the per-epoch losses and validation measures used for later plots. To evaluate the new best checkpoint in the notebook, set `MODEL_PATH` to that run's `weights/best.pt` (the notebook's default path is for an externally supplied checkpoint).
 
 For the webcam, run on a computer with a camera and graphical desktop:
 
@@ -242,6 +253,7 @@ python -m unittest discover -s tests -t . -v
 | [test_widerface_download.py](tests/test_widerface_download.py) | WIDER FACE archive checksums, extraction layout, unsafe ZIP rejection, CRC failure and optional live download |
 | [test_download.py](tests/test_download.py) | Download arguments, authentication and required files; optional live access |
 | [test_data_pipeline.py](tests/test_data_pipeline.py) | Extraction, exploration paths, alignment, incomplete landmarks, splits and normalization |
+| [test_yolo_training.py](tests/test_yolo_training.py) | Real YOLO11n CPU/CUDA training, changed weights, validation losses, checkpoint reload and inference |
 | [test_training.py](tests/test_training.py) | Both margin variants, checkpoints, real embedding extraction/resume and evaluation |
 | [test_recognition_evaluation.py](tests/test_recognition_evaluation.py) | Known expected metrics, calibration thresholds, identity separation and error exports |
 | [test_embedding_notebook.py](tests/test_embedding_notebook.py) | Matched projection samples and figure exports |
@@ -254,6 +266,14 @@ python -m unittest tests.test_training.TrainingTests.test_cuda_amp_training_for_
 ```
 
 It must finish with `OK` without being skipped to count as a GPU check. The small GPU workflow has passed on the team's server. It does not reproduce the full 20-epoch results.
+
+For the YOLO CUDA/AMP check on the server:
+
+```bash
+env LD_LIBRARY_PATH=/lib/x86_64-linux-gnu python -m unittest tests.test_yolo_training.YoloTrainingTests.test_cuda_yolo_training_validation_and_checkpoint_reload -v
+```
+
+This test trains YOLO11n for one epoch on generated box images, validates, saves and reloads checkpoints, and runs inference. It checks finite losses and changed parameters rather than a minimum mAP. The fixture starts from the installed architecture YAML; it does not fetch pretrained weights. Depending on the installed Ultralytics version, its own GPU AMP compatibility probe may fetch a small model. The test must finish with `OK` without being skipped. CPU smoke training has been verified locally; CUDA YOLO training still needs this server check.
 
 For the live dataset-access check after `hf auth login`:
 
@@ -271,6 +291,33 @@ RUN_WIDERFACE_NETWORK_TEST=1 python -m unittest tests.test_widerface_download.Wi
 
 The normal suite keeps this network test disabled. It never downloads the large image ZIPs. The full download command above checks those archives and the extracted dataset.
 
+## Code contracts and documentation
+
+Public Python functions/classes have docstrings describing their inputs, outputs and assumptions. For example, inspect the calibration rule with `help(src.evaluate_embeddings.far_threshold)` after importing that module, or read the function's docstring in your editor. The data-conversion functions in the detector notebook are documented too.
+
+### Image and label formats
+
+- VGGFace2 raw/aligned images live under `<root>/<identity>/*.jpg`. Landmark CSV rows use `NAME_ID` without `.jpg` and five `P1X,P1Y,...,P5X,P5Y` pixel-coordinate pairs.
+- Recognition split CSVs have `path,label` columns. Paths are relative to the `image_root` recorded in split metadata; labels index `class_to_idx`. Both train and validation include the training identities but use different images.
+- MobileFaceNet takes `N x 3 x 112 x 112` RGB tensors normalized with `(pixel - 127.5) / 128` and returns `N x 128` unit vectors. The training head adds the target-class angular margin before cross-entropy. Gallery search uses the backbone without the head.
+- WIDER FACE annotations contain an image path, a face count and pixel bounding-box records. The notebook clips boxes to image bounds and writes YOLO rows `0 center_x center_y width height`, normalized to image dimensions. Zero-face images retain empty label files.
+
+### Checkpoints and cached embeddings
+
+MobileFaceNet checkpoints contain `config`, `metadata`, `model`, `head`, optimizer/scheduler/scaler state, epoch/batch progress, history, diagnostics and RNG states. `best.pt` is selected by internal validation classification accuracy, not the final test identification score. Resume requires the original training settings and split fingerprint.
+
+An embedding cache contains `embeddings`, `labels`, `paths`, `identities`, `completed`, `signature`, `protocol` and `training_config`. Row i refers to the same image in every row-aligned field. The signature records checkpoint/manifest hashes, normalization and extraction precision. The protocol lists the disjoint calibration/evaluation identities. Partial caches resume only when their signature matches; they are atomically replaced when complete.
+
+YOLO checkpoints follow Ultralytics' format and are loaded with `YOLO(path)`. They are separate from the MobileFaceNet checkpoint format.
+
+### Reading the evaluation outputs
+
+JSON rates are fractions: `0.9471` means approximately 94.71%. Cosine scores and thresholds are similarities, not probabilities. Calibration chooses thresholds on reserved identities; evaluation applies them unchanged to other identities. Tied calibration scores are handled conservatively.
+
+Verification asks whether two images match; FAR/TAR count decisions per pair. Closed-set identification ranks a query against enrolled identities, using the normalized mean of five gallery embeddings per identity. Open-set search also tests unknown identities: FPIR is per unknown search, and TPIR requires both acceptance and the correct first identity. Bootstrap intervals resample identities with fixed gallery/predictions; model timing excludes detection, preprocessing and gallery search.
+
+The webcam uses the best individual reference-photo score rather than the offline evaluation's five-photo mean prototype. Its preprocessing and capture conditions also differ, so offline thresholds must not be presented as a validated camera threshold.
+
 ## Recorded results and limits
 
 | Measure | Without margin | With margin |
@@ -285,6 +332,6 @@ The normal suite keeps this network test disabled. It never downloads the large 
 
 Recorded detection performance: 67.47% mAP@0.50 and 35.70% mAP@0.50:0.95 on the converted WIDER FACE validation set (3,226 images, 39,696 annotations).
 
-These are single-run results from a custom protocol. Recognition was evaluated on aligned crops independently of the detector. Test identities were inspected during development; near-duplicate/session separation remains unverified. Bootstrap intervals condition on fixed galleries and predictions. The original detector was trained on Kaggle; its original per-epoch CSV is absent. Full-dataset runs, detector training and camera hardware are separate from the small automated checks. Tracking and deployment remain future work.
+These are single-run results from a custom protocol. Recognition was evaluated on aligned crops independently of the detector. Test identities were inspected during development; near-duplicate/session separation remains unverified. Bootstrap intervals condition on fixed galleries and predictions. The original detector was trained on Kaggle; its original per-epoch CSV is absent. Full-dataset runs, full detector training and camera hardware are separate from the small automated checks. Tracking and deployment remain future work.
 
 Datasets, weights, embeddings, generated JSON metrics and individual predictions are ignored by Git. Keep local outputs if you need to plot historical results; regeneration requires the matching data and checkpoints. Existing local JSON copies are under `outputs/reports/`.

@@ -30,6 +30,7 @@ STOP = False
 
 
 def request_stop(signum, frame):
+    """Request a graceful stop after the current operation and checkpoint write."""
     global STOP
     STOP = True
     print(
@@ -57,6 +58,7 @@ class EpochSampler(Sampler):
 
 
 def split_digest(directory):
+    """Fingerprint metadata.json, train.csv and val.csv to guard checkpoint resume."""
     digest = hashlib.sha256()
     for name in ("metadata.json", "train.csv", "val.csv"):
         digest.update(name.encode())
@@ -67,6 +69,7 @@ def split_digest(directory):
 
 
 def make_loader(dataset, batch_size, workers, sampler=None):
+    """Create a stable-order loader, using the supplied resumable sampler for training."""
     options = {}
     if workers:
         options.update(
@@ -88,6 +91,7 @@ def make_loader(dataset, batch_size, workers, sampler=None):
 
 
 def save_history(history, output):
+    """Atomically write completed-epoch losses and classification accuracy to history.json."""
     temporary = output / "history.json.partial"
     temporary.write_text(json.dumps(history, indent=2))
     os.replace(temporary, output / "history.json")
@@ -134,6 +138,10 @@ def plot_history(history, output):
 
 @torch.inference_mode()
 def validate(model, head, loader):
+    """Return sample-weighted cross-entropy loss and unmodified-cosine classification accuracy.
+
+    The caller sets the target margin before validation. A requested stop
+    returns None so an incomplete pass is never recorded as a validation result."""
     model.eval()
     head.eval()
 
@@ -214,12 +222,18 @@ def gradient_norm(module):
 
 
 def save_diagnostics(diagnostics, output):
+    """Atomically write recorded margin, gradient, logit and optimizer diagnostics."""
     temporary = output / "diagnostics.json.partial"
     temporary.write_text(json.dumps(diagnostics, indent=2))
     os.replace(temporary, output / "diagnostics.json")
 
 
 def main():
+    """Train a randomly initialized MobileFaceNet or resume a matching training checkpoint.
+
+    Both margin settings use the same normalized classifier and cross-entropy.
+    Resume restores optimizer, scheduler, sampler position and RNG state;
+    configuration/split mismatches are rejected. CUDA uses mixed precision."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--epochs", type=int, default=20)
@@ -332,6 +346,7 @@ def main():
     )
 
     def lr_factor(step):
+        """Warm up the learning rate, then cosine-decay it to one percent of its starting value."""
         if step < args.warmup_steps:
             return (step + 1) / args.warmup_steps
 
@@ -420,6 +435,7 @@ def main():
         save_diagnostics(diagnostics, output)
 
     def save(filename):
+        """Atomically publish model, optimizer, progress, history and RNG state for resume."""
         state = {
             "config": config,
             "metadata": metadata,

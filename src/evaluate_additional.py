@@ -22,10 +22,12 @@ from src.evaluate_embeddings import far_threshold, validate_extraction
 
 
 def write_json(path, value):
+    """Write an indented JSON result to a path whose parent directory already exists."""
     path.write_text(json.dumps(value, indent=2))
 
 
 def max_scores(features, indices, prototypes, description):
+    """Return each selected query maximum cosine score and its gallery-prototype index."""
     scores = np.empty(len(indices), dtype=np.float64)
     predictions = np.empty(len(indices), dtype=np.int64)
 
@@ -41,10 +43,16 @@ def max_scores(features, indices, prototypes, description):
 
 
 def threshold_for_fpir(scores, target):
+    """Calibrate an unknown-search rejection cutoff with the same conservative tie rule as FAR."""
     return far_threshold(scores, target)
 
 
 def open_set(data, output):
+    """Export open-set identification using half the evaluation identities as enrolled.
+
+    Other evaluation identities are unknown. Separate calibration identities
+    select thresholds against the same fixed gallery. FPIR is per unknown
+    search; TPIR requires acceptance and the correct first-ranked identity."""
     features, labels, names, paths = validate_extraction(data)
 
     cal_names = set(data["protocol"]["calibration_identities"])
@@ -248,6 +256,10 @@ def open_set(data, output):
 
 
 def confidence_intervals(metrics_directory, output):
+    """Bootstrap identities 2000 times to estimate Rank-1 and macro-F1 intervals.
+
+    The gallery and predictions stay fixed. These intervals exclude training
+    seed variation, retraining and changes to gallery-photo selection."""
     with (metrics_directory / "identity_metrics.csv").open() as file:
         rows = list(csv.DictReader(file))
 
@@ -381,11 +393,13 @@ def error_analysis(data, metrics_directory, output):
 
 
 def init_quality_worker():
+    """Disable nested OpenCV threads inside each image-quality worker process."""
     import cv2
     cv2.setNumThreads(1)
 
 
 def image_quality(path):
+    """Return Laplacian-variance sharpness and mean brightness after 112 x 112 RGB resizing."""
     import cv2
     from PIL import Image
 
@@ -404,6 +418,7 @@ def image_quality(path):
 
 
 def quality_batches(pool, paths, root, description):
+    """Yield quality measurements in bounded batches from a process pool."""
     with tqdm(
         total=len(paths), desc=description, unit="img",
     ) as progress:
@@ -420,6 +435,7 @@ def quality_batches(pool, paths, root, description):
 
 
 def quality_analysis(data, metrics_directory, output, workers):
+    """Summarize query performance by calibration-defined brightness/sharpness bins."""
     root = Path(data["signature"]["image_root"])
     calibration = set(
         data["protocol"]["calibration_identities"]
@@ -561,6 +577,10 @@ def quality_analysis(data, metrics_directory, output, workers):
 
 
 def speed_benchmark(data, output, device):
+    """Measure recognition-model forward latency after warmup and device synchronization.
+
+    Input loading, preprocessing, detection and gallery search are excluded;
+    these numbers do not measure end-to-end camera latency."""
     import torch
     from PIL import Image
     from src.models.mobilefacenet import MobileFaceNet
@@ -617,6 +637,7 @@ def speed_benchmark(data, output, device):
         ).unsqueeze(0).to(device)
 
     def synchronize():
+        """Wait for queued CUDA work before or after a timed forward pass."""
         if device == "cuda":
             torch.cuda.synchronize()
 
@@ -692,6 +713,7 @@ def speed_benchmark(data, output, device):
 
 
 def main():
+    """Run selected additional analyses after verifying extraction and report provenance."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--mode",

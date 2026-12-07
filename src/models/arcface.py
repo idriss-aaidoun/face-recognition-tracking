@@ -9,6 +9,11 @@ from torch.nn import functional as F
 
 
 class ArcFaceHead(nn.Module):
+    """Normalized cosine classifier with an adjustable target-class angular margin.
+
+    Inputs are embeddings and integer class labels. Output logits go to
+    cross-entropy; margin=0 gives scaled normalized softmax. This head is
+    discarded for embedding-based verification and gallery identification."""
     def __init__(
         self,
         embedding_dim: int,
@@ -41,6 +46,7 @@ class ArcFaceHead(nn.Module):
         self.correction = math.sin(math.pi - margin) * margin
 
     def forward(self, embeddings: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        """Return scaled cosine logits with the margin applied only to labelled classes."""
         cosine = F.linear(
             F.normalize(embeddings.float(), dim=1),
             F.normalize(self.weight.float(), dim=1),

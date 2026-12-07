@@ -47,6 +47,7 @@ def extract_zip(path, destination):
 
 
 def download_archive(name, archive_dir):
+    """Fetch a pinned public ZIP through the Hugging Face cache and verify its SHA-256."""
     print(f"Downloading or reusing: {name}", flush=True)
     path = Path(hf_hub_download(
         repo_id=REPO_ID, filename=f"data/{name}", repo_type="dataset",
@@ -61,6 +62,7 @@ def download_archive(name, archive_dir):
 
 
 def validate_layout(root, annotations_only=False):
+    """Check official annotation counts and, unless annotations_only, exact image-path agreement."""
     for split, expected in EXPECTED_IMAGES.items():
         annotation = root / "wider_face_split" / f"wider_face_{split}_bbx_gt.txt"
         names = [line.strip() for line in annotation.read_text().splitlines()
@@ -77,6 +79,7 @@ def validate_layout(root, annotations_only=False):
 
 
 def main():
+    """Download, checksum and extract WIDER FACE into the detection notebook layout."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive-dir", type=Path, default=Path("data/source/wider_face"))
     parser.add_argument("--output-dir", type=Path, default=Path("data/raw/wider_face"))

@@ -38,12 +38,14 @@ def similarity_matrix(source, target):
 
 
 def align_face(image, points):
+    """Warp a BGR image to 224 x 224 using five landmarks and the fixed template."""
     matrix = similarity_matrix(points, TEMPLATE)
     return cv2.warpAffine(image, matrix, (224, 224), flags=cv2.INTER_LINEAR,
                           borderMode=cv2.BORDER_CONSTANT, borderValue=(0, 0, 0))
 
 
 class FaceAligner:
+    """Find YuNet landmarks within a YOLO box and apply the training alignment template."""
     def __init__(self, model_path):
         if not model_path.is_file():
             raise FileNotFoundError(f"Missing landmark model: {model_path}. See README.md.")
@@ -51,6 +53,7 @@ class FaceAligner:
                                                 score_threshold=0.8)
 
     def align(self, frame, box):
+        """Return an aligned BGR crop, or None if no sufficiently overlapping landmark detection is usable."""
         x1, y1, x2, y2 = box
         height, width = frame.shape[:2]
         # Include context around the YOLO box for landmark detection.

@@ -58,6 +58,10 @@ def get_landmark_csv(split):
 
 
 def process_image(row, split, output_root):
+    """Align one landmark CSV row and return (image_name, status, error_message).
+
+    Valid existing 224 x 224 outputs are reused. New JPEGs are published
+    atomically; unreadable images or invalid landmarks produce error records."""
     name = row["NAME_ID"]
     relative = Path(f"{name}.jpg")
 
@@ -116,6 +120,10 @@ def process_image(row, split, output_root):
 
 
 def prepare_split(split, args):
+    """Process one landmark CSV with bounded worker batches and write an error log.
+
+    Return False on image errors or an unexpected full-dataset row count.
+    A positive args.limit requests a partial preview instead of a full run."""
     annotation_path = get_landmark_csv(split)
     counters = Counter()
 
@@ -185,6 +193,7 @@ def prepare_split(split, args):
 
 
 def main():
+    """Align requested splits, preserving the recorded preprocessing recipe and reporting failures."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--split",

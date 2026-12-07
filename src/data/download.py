@@ -19,6 +19,7 @@ REQUIRED_FILES = (
 
 
 def main() -> None:
+    """Download the pinned VGGFace2 files and reject missing or empty archives/metadata."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--output-dir",

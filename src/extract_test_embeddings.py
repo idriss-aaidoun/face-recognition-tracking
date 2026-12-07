@@ -21,6 +21,7 @@ CALIBRATION_IDENTITIES = 100
 
 
 class TestFaces(Dataset):
+    """Enumerate sorted identity/JPEG paths with stable labels and evaluation preprocessing."""
     def __init__(self, root):
         self.root = Path(root)
         self.identities = sorted(
@@ -50,6 +51,7 @@ class TestFaces(Dataset):
 
 
 def file_hash(path):
+    """Stream a file through SHA-256 without loading a checkpoint into memory."""
     digest = hashlib.sha256()
     with Path(path).open("rb") as file:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
@@ -58,6 +60,11 @@ def file_hash(path):
 
 
 def main():
+    """Extract normalized 128D test embeddings with checkpoint/manifest provenance.
+
+    The default protocol checks 500 identities and 169396 images, excludes
+    training identities and reserves 100 calibration identities. Matching
+    partial files resume extraction; incompatible caches are rejected."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument(
@@ -157,6 +164,7 @@ def main():
         print(f"Resuming from image {completed:,}/{len(dataset):,}")
 
     def save():
+        """Atomically save completed embeddings and metadata to the resumable partial file."""
         temporary = output / "test_embeddings.writing.pt"
         torch.save({
             "signature": signature,
