@@ -1,211 +1,338 @@
-# Face identification from images
+# Face detection and recognition
 
-University deep learning project comparing a small custom CNN trained from scratch with an ImageNet-pretrained ResNet18 adapted to a fixed set of identities.
+YOLO11n detects faces. MobileFaceNet converts aligned faces into normalized 128-dimensional embeddings for verification and identification. The recognition comparison trains the same MobileFaceNet from scratch with an ArcFace margin of 0.5 and with no angular margin.
 
-## Status and scope
+## Where to find things
 
-Automatic VGGFace2 downloading and extraction, Custom CNN and ResNet18 model construction, and targeted offline model checks are implemented. Splitting, data loaders, and the full classifier training/evaluation workflow are pending. The baseline classifiers have not been trained on our identities yet. A separate webcam prototype uses locally supplied YOLO and MobileFaceNet checkpoints for aligned face recognition.
+| What you want | File or folder |
+| --- | --- |
+| Install dependencies | [requirements.txt](requirements.txt) |
+| Download VGGFace2 | [src/data/download.py](src/data/download.py) |
+| Download and extract WIDER FACE | [src/data/download_widerface.py](src/data/download_widerface.py) |
+| Extract image archives | [src/data/extract.py](src/data/extract.py) |
+| Verify downloaded image paths | [src/data/verify.py](src/data/verify.py) |
+| Explore images and generate sample grids | [notebooks/01_data_exploration.ipynb](notebooks/01_data_exploration.ipynb), [src/data/explore_images.py](src/data/explore_images.py) |
+| Summarize the downloaded filename lists | [src/data/explore.py](src/data/explore.py) |
+| Align faces using five landmarks | [src/data/prepare.py](src/data/prepare.py), [src/data/alignment.py](src/data/alignment.py) |
+| Create training and validation splits | [src/data/make_splits.py](src/data/make_splits.py) |
+| Image resizing, augmentation and normalization | [src/data/face_dataset.py](src/data/face_dataset.py) |
+| MobileFaceNet architecture | [src/models/mobilefacenet.py](src/models/mobilefacenet.py) |
+| ArcFace head and angular-margin calculation | [src/models/arcface.py](src/models/arcface.py) |
+| Train either recognition variant | [src/train_mobileface.py](src/train_mobileface.py) |
+| Extract embeddings from a trained model | [src/extract_test_embeddings.py](src/extract_test_embeddings.py) |
+| Verification and closed-set identification | [src/evaluate_embeddings.py](src/evaluate_embeddings.py) |
+| Unknown rejection, confidence intervals and visual errors | [src/evaluate_additional.py](src/evaluate_additional.py) |
+| Visualize both embedding spaces | [notebooks/02_embedding_comparison.ipynb](notebooks/02_embedding_comparison.ipynb) |
+| Train YOLO11n from the terminal | [src/train_yolo.py](src/train_yolo.py) |
+| Train and evaluate YOLO11n | [notebooks/face_detection.ipynb](notebooks/face_detection.ipynb) |
+| Run the webcam demo | [app/webcam2.py](app/webcam2.py) |
+| Automated reproducibility checks | [tests/](tests/) |
+| Original ArcFace training settings | [configs/mobilefacenet_arcface_long_warmup.json](configs/mobilefacenet_arcface_long_warmup.json) |
+| Selected presentation figures | [reports/figures/](reports/figures/) |
 
-## Webcam recognition prototype
+## 1. Install the environment
 
-See [setup and controls](app/WEBCAM.md) for the mirrored webcam demo, a named-person
-photo library, and five-point face alignment. Place the trained checkpoints locally
-under `checkpoints/`; weights and reference portraits are excluded from Git.
+Use Python 3.12 or newer. Run all commands from the repository root.
 
-From the repository root, with the dependencies installed:
-
-```powershell
-python -m app.webcam --camera 0 --threshold 0.341
-```
-
-The pipeline uses YOLO boxes, YuNet landmarks, the supplied SVD alignment recipe,
-and MobileFaceNet cosine similarity. It does not implement tracking or liveness
-detection. Synthetic tests verify behavior, not live recognition accuracy.
-
-## Download VGGFace2
-
-```powershell
-python -m pip install huggingface_hub
-python -m src.data.prepare
-```
-
-This downloads the training archive from
-[RichardErkhov/VGGFace2](https://huggingface.co/datasets/RichardErkhov/VGGFace2)
-and extracts images under `data/raw/vggface2/train/`. Allow space for the 37.9 GB
-archive in the Hugging Face cache plus the extracted images. Interrupted downloads
-reuse the Hub cache when retried. Extraction repeats when the command is rerun.
-
-Use `python -m src.data.prepare --split test` to download only the roughly 2 GB
-official test archive for pipeline experiments. Identities used for development
-must be excluded from later unseen-person evaluation.
-
-Add `--include-test` to acquire the official test archive too, or `--root /path/to/data`
-to choose the extraction location. `--revision` selects a Hub revision. The previous
-`python -m src.data.prepare --download` command also works. No split preparation or
-image processing runs after extraction. Existing local datasets are left in place.
-
-## Explore filename lists
-
-```powershell
-python -m src.data.explore
-```
-
-Downloads only `train_list.txt` and `test_list.txt`, then reports image-path counts,
-identity counts, images per identity, repeated lines, and identity overlap between
-partitions. Outputs are `outputs/data_exploration/summary.json` and one CSV per
-partition. No image archive is downloaded. These counts do not verify image quality
-or whether each listed image exists. Existing local lists are reused; use a different
-`--lists-dir` when inspecting a different `--revision`.
-
-## Explore local images
-
-After extraction finishes:
-
-```powershell
-python -m src.data.explore_images
-```
-
-Open `notebooks/01_data_exploration.ipynb` for guided exploration. The audit inventories
-all local pilot images, compares paths with the official test list, and decodes a seeded
-sample of 1,000 images. It saves counts, sample metadata, size and brightness distributions,
-and face grids in `outputs/image_exploration/`. Use `--sample-size` to change the sample.
-Quality and pixel-duplicate checks cover the sample only. Source images are unchanged.
-
-## Proposed comparison
-
-- A small custom CNN trained from scratch, producing class logits for cross-entropy loss.
-- An ImageNet-pretrained ResNet18 with a replacement head: train the head with the backbone frozen, then unfreeze selected layers and fine-tune at a lower learning rate.
-
-Use the same dataset partitions, identity mapping, evaluation preprocessing, and comparable training budgets. Select settings using validation data only. Planned evaluation includes accuracy, macro precision/recall/F1, a confusion matrix, per-class errors, and training/validation curves. These are planned outputs, not existing results.
-
-## Data protocol
-
-VGGFace2 is the starting identity-labeled dataset. Obtain consent for any additional participant images and keep sensitive images, names, embeddings, and identifying paths local. Avoid including private information in notebooks, logs, figures, or reports.
-
-Known identities must appear in training, validation, and test sets using different images. Start with approximately 70%/15%/15% per identity, adjusting counts to retain every identity in every split. Keep exact and near-duplicates together and, where relevant, separate recording sessions across splits. If there are too few independent groups for an identity, collect more data or exclude it instead of allowing leakage.
-
-Create reproducible splits with a fixed seed, audit them, and reuse them for both models. Keep split manifests and identity mappings local initially because paths and labels may identify participants. Fit any learned preprocessing on training data only. Reserve test data for final evaluation after model selection; never tune against it.
-
-## Directory structure
-
-```text
-configs/                  Starting YAML configurations
-data/raw/                 Local source images
-data/processed/           Local prepared face images
-data/splits/              Local split manifests and identity mapping
-notebooks/                Data exploration and results-analysis outlines
-src/data/                 Automatic dataset downloading and extraction
-src/models/               Custom CNN and ResNet18 implementations
-src/data/alignment.py     Five-point SVD alignment and YuNet landmarks
-src/models/mobilefacenet.py  MobileFaceNet embedding inference
-tests/                    Targeted offline model technical checks
-src/train.py              Shared training and validation (pending)
-src/evaluate.py           Held-out metrics and error analysis (pending)
-src/predict.py            Saved-checkpoint image inference (pending)
-src/utils.py              Configuration, seeds, and device selection (pending)
-app/gradio_app.py         Future image-upload demonstration
-app/webcam.py             Aligned webcam face-recognition prototype
-app/assets/               YuNet model and its MIT license
-checkpoints/              Local model artifacts
-outputs/                  Local generated outputs, including inference outputs
-reports/figures/          Future reviewed figures
-```
-
-Empty artifact directories contain tracked `.gitkeep` files. Dataset contents, split manifests, checkpoints, and generated outputs are ignored.
-
-## Environment setup
-
-When ready to implement, use a supported Python 3 environment. From the repository root on Windows:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-On macOS/Linux activate with `source .venv/bin/activate`. Choose an appropriate PyTorch build using its official installation guidance. On this Windows machine the project environment uses the CPU build. Run `python -m src.data.prepare` explicitly to download the dataset.
+On Windows, activate with `.venv\Scripts\Activate.ps1`. Keep an existing working CUDA-enabled PyTorch/torchvision installation; the requirements use minimum versions. Training and extraction default to CUDA. Both accept `--device cpu` for small checks.
 
-Training, evaluation, `src.predict`, and Gradio modules are placeholders. The webcam prototype runs separately through `python -m app.webcam`. Dataset downloading works through the command above. Training application commands are pending. Configuration paths are intended to resolve from the repository root. YAML settings are starting configurations, not validated hyperparameters. Derive the class count from the audited mapping before building models. Importing the ResNet18 module does not load or download weights.
+There is one requirements file for the whole project. It includes regular OpenCV for YOLO and the webcam. On an Ubuntu server/container, install its missing graphical runtime library first:
 
-## ResNet18 model and data contract
+```bash
+sudo apt-get update
+sudo apt-get install -y libgl1
+```
 
-Create the model from the repository root, with the actual number of selected identities:
+If you previously installed headless OpenCV, switch builds before installing the merged requirements. The builds share `cv2` and should not coexist:
+
+```bash
+python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless
+python -m pip install -r requirements.txt
+```
+
+Check the environment:
+
+```bash
+python -c "import cv2, torch; print('OpenCV:', cv2.__version__); print('CUDA:', torch.cuda.is_available())"
+```
+
+On the existing server, the earlier CUDA driver-library conflict was resolved by prefixing GPU commands with `env LD_LIBRARY_PATH=/lib/x86_64-linux-gnu`. This is specific to that server.
+
+## 2. Download and extract VGGFace2
+
+Authenticate with your authorized Hugging Face account, then download the pinned dataset revision:
+
+```bash
+hf auth login
+python -m src.data.download
+python -m src.data.extract --split both
+python -m src.data.verify --split both
+```
+
+Where the data goes:
+
+| Content | Location |
+| --- | --- |
+| Original image archives | `data/source/data/vggface2_train.tar.gz`, `data/source/data/vggface2_test.tar.gz` |
+| Filename lists and landmark archive | `data/source/meta/` |
+| Extracted training images | `data/raw/train/<identity>/*.jpg` |
+| Extracted test images | `data/raw/test/<identity>/*.jpg` |
+
+If you already have the archives, place them in those source locations and skip downloading. Preprocessing also needs `data/source/meta/bb_landmark.tar.gz`.
+
+## 3. Explore the images
+
+Start Jupyter:
+
+```bash
+python -m jupyter lab
+```
+
+Open `notebooks/01_data_exploration.ipynb` and run its cells. It counts identities and images, checks a sample, and displays image grids and size/brightness plots. By default it reads `data/raw/test` and compares its paths with `data/source/meta/test_list.txt`.
+
+To explore training images instead, change the notebook's audit call to:
 
 ```python
-from src.models.resnet18 import build_resnet18
-
-model = build_resnet18(
-    num_classes=50,  # Example only: replace with the audited identity count K.
-    pretrained=True,
-    trainable_backbone="none",
+report = explore(
+    root="data/raw/train",
+    list_path="data/source/meta/train_list.txt",
+    sample_size=1000,
+    seed=42,
 )
-# logits = model(images)  # [B, K]; pass directly to torch.nn.CrossEntropyLoss.
 ```
 
-`pretrained=True` requests `ResNet18_Weights.DEFAULT` from torchvision. The first construction may download weights if they are not cached; loading errors propagate without a random-weight fallback. These weights were pretrained on ImageNet, not on our selected identities. The replacement head is randomly initialized and adaptation to our dataset remains to be done. Use `pretrained=False` for offline implementation checks. No weights are bundled or downloaded as part of this change.
+Find the generated figures, CSV tables and `summary.json` in `outputs/image_exploration/`. For a filename-list summary without decoding images, run `python -m src.data.explore`; its output goes to `outputs/data_exploration/`.
 
-The returned module wraps the torchvision model as `model.network`; the replacement head is `model.network.fc`. Outputs are raw logits, without softmax. Preprocessing is not performed inside the model.
+## 4. Align faces and create splits
 
-| Backbone mode | Trainable parameters | Behavior after `model.train()` |
-|---|---|---|
-| `"none"` | Classification head (`fc`) only | Entire backbone stays in eval mode; its BatchNorm statistics stay fixed |
-| `"layer4"` | Last residual block (`layer4`) and head | Earlier blocks stay in eval mode; layer4 BatchNorm statistics can update |
-| `"all"` | Entire model | All blocks enter training mode |
-
-Call `model.train()` and `model.eval()` on the returned wrapper. No extra freeze helper is needed after `train()`. `eval()` puts all blocks in evaluation mode. Freezing parameters and freezing BatchNorm running statistics are handled together. To start a later fine-tuning stage while retaining learned weights, call `model.set_trainable_backbone("layer4")` and rebuild the optimizer with the desired parameter groups and learning rates. Do not call `model.network.train()` directly or manually change `requires_grad` to bypass the policy. State-dict keys have a `network.` prefix; reconstruct the wrapper with the saved configuration before loading a checkpoint.
-
-Expected DataLoader batches:
-
-- Floating-point images `[B, 3, H, W]`, with RGB channels; planned size is **128 x 128**.
-- Convert pixel values to `[0, 1]`, then normalize **once in the data pipeline** with ImageNet mean `[0.485, 0.456, 0.406]` and standard deviation `[0.229, 0.224, 0.225]`.
-- Labels of dtype `torch.long`, shape `[B]`, with integer values from `0` to `K - 1`; use the same contiguous identity mapping in every split.
-- Training augmentation belongs only to training data. Validation and test preprocessing must be deterministic and consistent with the checkpoint settings.
-
-`configs/resnet18.yaml` preserves the existing schema. Its `model.num_classes`, `model.pretrained`, and `model.trainable_backbone` correspond to builder arguments, but no configuration loader connects them automatically yet. `pretrained_weights: DEFAULT` documents the builder's fixed weight choice, and `replace_classifier_head: true` documents its always-on head replacement; neither is an extra builder argument. `num_classes: null` is intentionally unresolved and must be replaced by K before construction.
-
-The remaining fields describe future integration: seed 42, batch size 32, AdamW, and a 15-epoch head-only baseline at learning rate `1e-3`. The fine-tuning section describes a separate later experiment at backbone learning rate `1e-4`, with no epoch budget selected yet. These are starting choices, not optimized settings.
-
-With an existing Python environment containing torch and torchvision, run the offline checks from the repository root:
-
-```powershell
-python -m unittest tests.test_resnet18
+```bash
+python -m src.data.prepare --split both --limit 0
+python -m src.data.make_splits --seed 42
 ```
 
-These checks use synthetic RGB batches and `pretrained=False` to cover output shape, the three trainable-parameter policies, cross-entropy/backpropagation, frozen gradients, BatchNorm buffers, policy changes, and invalid arguments. Mocked weight-loading checks verify argument routing and failure propagation without a download. They validate the implementation, not face-recognition accuracy or actual pretrained-weight loading. Execution requires a working Python/PyTorch/torchvision environment; merely adding these tests does not constitute a passing run.
+Alignment reads the supplied eye, nose and mouth landmarks, fits rotation/scale/translation to a fixed template, and writes 224 x 224 images. The loader resizes them to 112 x 112 and normalizes RGB pixels with `(pixel - 127.5) / 128`.
 
-## Custom CNN trained from scratch
+| Output | Location |
+| --- | --- |
+| Aligned training/test images | `data/aligned/train/`, `data/aligned/test/` |
+| Alignment recipe | `data/aligned/preprocessing.json` |
+| Alignment error logs | `outputs/logs/alignment_train_errors.csv`, `outputs/logs/alignment_test_errors.csv` |
+| Training/validation image lists | `data/splits/mobilefacenet/train.csv`, `data/splits/mobilefacenet/val.csv` |
+| Class mapping, image root and split counts | `data/splits/mobilefacenet/metadata.json` |
 
-The custom baseline uses four `Conv2d(3x3) -> BatchNorm2d -> ReLU -> MaxPool2d(2x2)` blocks with channels 32, 64, 128, and 256. For a 128x128 RGB image, the last feature map is 256x8x8. Adaptive average pooling reduces it to a 4x4 spatial grid, followed by flattening, dropout (initially 0.3), and a linear layer with K outputs. This is a starting architecture, not an experimentally selected optimum.
+Splits are approximately 90/10 within each training identity. Existing split files are protected from overwriting; use a different `--output` for a new split.
 
-```python
-from src.models.custom_cnn import build_custom_cnn
+## 5. Train both recognition variants
 
-model = build_custom_cnn(num_classes=50, dropout=0.3)  # Replace 50 with K.
-# logits = model(images)  # [B, K], directly compatible with CrossEntropyLoss.
+Both runs use random initialization, the same splits, seed and 20-epoch budget. Both use cross-entropy on normalized class logits. The angular margin and its warmup distinguish the two recipes.
+
+```bash
+# With ArcFace angular margin
+python -m src.train_mobileface --epochs 20 --batch-size 128 --lr 0.02 --warmup-steps 1000 --margin 0.5 --margin-warmup-steps 22092 --scale 64 --seed 42 --output checkpoints/mobilefacenet_arcface_long_warmup
+
+# Without angular margin
+python -m src.train_mobileface --epochs 20 --batch-size 128 --lr 0.02 --warmup-steps 1000 --margin 0 --margin-warmup-steps 0 --scale 64 --seed 42 --output checkpoints/mobilefacenet_no_arcface
 ```
 
-All CNN weights start randomly initialized and all parameters are trainable. No torchvision dependency, pretrained backbone, or download is used by this module. Call `torch.manual_seed(42)` before construction when reproducible initialization is needed; the builder does not reset the caller's random seed. `train()` enables dropout and BatchNorm updates; `eval()` disables dropout and retains BatchNorm running statistics. Preprocessing is performed only by the data pipeline, using the same DataLoader contract described above for ResNet18. The model outputs raw logits without softmax.
+Each output folder contains `best.pt`, `last.pt`, `history.json`, `loss_curves.png`, `config.json`, `run_environment.json` and `diagnostics.json`. Use a new folder for a fresh run. To resume, repeat the same arguments and append `--resume <output-folder>/last.pt`.
 
-`configs/custom_cnn.yaml` now uses the same 128x128 RGB input, ImageNet normalization, seed 42, batch size 32, and initial 15-epoch budget as the frozen-backbone ResNet18 baseline. The planned optimizer is AdamW with learning rate `1e-3` and weight decay `1e-4`. Using ImageNet normalization on this randomly initialized CNN keeps evaluation inputs consistent; it does not make the CNN pretrained. `num_classes` remains unresolved until the shared mapping is available. Pass `num_classes` and `dropout` explicitly to the builder; the remaining configuration fields are for future training/data integration and are not automatically consumed.
+## 6. Evaluate a trained model
 
-For a controlled comparison, reuse identical split manifests, identity mapping, input resolution, evaluation preprocessing, and training augmentation policy. Select both checkpoints by validation loss, then evaluate on the reserved test split. Record parameter counts, training time, training budgets, and hyperparameters. Compare the scratch CNN, the head-only ResNet18 baseline, and the later fine-tuned ResNet18 as distinct experiments; this compares complete approaches and does not isolate the effect of pretraining from architecture. No comparison results exist yet.
+Example for the zero-margin model:
 
-Run the CNN checks with PyTorch installed, or both model suites with PyTorch and torchvision installed:
-
-```powershell
-python -m unittest tests.test_custom_cnn
-python -m unittest tests.test_custom_cnn tests.test_resnet18
+```bash
+python -m src.extract_test_embeddings --checkpoint checkpoints/mobilefacenet_no_arcface/best.pt --root data/aligned/test --train-metadata data/splits/mobilefacenet/metadata.json --output outputs/defense/mobilefacenet_no_arcface
+python -m src.evaluate_embeddings --embeddings outputs/defense/mobilefacenet_no_arcface/test_embeddings.pt --output outputs/defense/mobilefacenet_no_arcface/metrics
+python -m src.evaluate_additional --base outputs/defense/mobilefacenet_no_arcface --mode open
+python -m src.evaluate_additional --base outputs/defense/mobilefacenet_no_arcface --mode ci
+python -m src.evaluate_additional --base outputs/defense/mobilefacenet_no_arcface --mode errors
 ```
 
-The CNN suite checks configurable output shapes at 128x128, cross-entropy/backpropagation, an AdamW update, train/eval BatchNorm and dropout behavior, raw logits, seeded initialization, in-memory state-dict serialization, and invalid arguments. It uses synthetic tensors and writes no checkpoints. Runtime checks have not been executed in the available environment because PyTorch is absent; Python syntax checks passed. These are technical checks, not recognition-accuracy measurements.
+For the ArcFace model, change the checkpoint to `checkpoints/mobilefacenet_arcface_long_warmup/best.pt` and use a separate output folder such as `outputs/evaluation/mobilefacenet_long_warmup` in every command.
 
-## Implementation roadmap
+Where to find results inside the chosen output folder:
 
-1. Audit identity labels and implement reproducible preprocessing/splitting in `src/data/prepare.py`, including duplicate/session grouping and leakage checks.
-2. Implement datasets/loaders and training/evaluation transforms; verify samples and the shared class mapping.
-3. Integrate both implemented models into the shared training/validation workflow. Tune on validation data and retain the best validation checkpoint.
-4. Evaluate selected models on held-out test data and populate the analysis notebook and figures with real measurements.
-5. Implement checkpoint-based image prediction and a Gradio image-upload interface that reuses inference code.
-6. If time permits, separately scope and evaluate face detection integration, unknown rejection, and video tracking.
+| File or directory | What it contains |
+| --- | --- |
+| `test_embeddings.pt` | Cached 128D embeddings and image/protocol metadata |
+| `extraction_metadata.json` | Checkpoint/image fingerprints and extraction settings |
+| `metrics/metrics.json` | AUC, EER, calibrated verification results, Rank-1/5 and macro-F1 |
+| `metrics/verification_pairs.npz` | Pair scores for ROC and similarity plots |
+| `metrics/identity_metrics.csv` | Per-identity identification measures |
+| `metrics/identification_predictions.csv` | Query-level predictions |
+| `metrics/*.png` | Verification ROC, score distributions and confusion previews |
+| `additional/open_set_metrics.json` | Unknown rejection and accepted correct-identification results |
+| `additional/confidence_intervals.json` | Identity-bootstrap 95% intervals |
+| `additional/*.png` | Correct/incorrect match examples and per-identity recall plot |
 
-Future checkpoints must include model configuration, identity-to-class mapping, and preprocessing settings (input size, color mode, normalization, and crop/alignment policy). Also save weights, seed, training configuration, and dataset/split provenance. Inference must restore these settings and the original class order rather than guess them.
+The 500 test identities are separate from training classes. Of these, 100 calibrate thresholds and 400 provide final verification and closed-set identification results. Open-set search enrolls 200 of the 400 and treats the other 200 as unknown. Calibration targets can differ from actual final error rates.
+
+To visualize the two embedding spaces, open `notebooks/02_embedding_comparison.ipynb`, set `FILES` to the two caches and choose `OUTPUT`. It saves PNG, SVG and JSON files. Both panels use the same identities/photos; independent t-SNE layouts are illustrative and cannot establish quantitative improvement.
+
+## 7. Use the existing server data
+
+The existing server has data in `~/aymane/face-recognition/data` and the updated code in `~/aymane/face-recognition-defense`.
+
+- For training, append `--splits "$HOME/aymane/face-recognition/data/splits/mobilefacenet"` to the training command.
+- For extraction, use `--root "$HOME/aymane/face-recognition/data/aligned/test"` and `--train-metadata "$HOME/aymane/face-recognition/data/splits/mobilefacenet/metadata.json"`.
+- For exploration, set the notebook's `root` and `list_path` to the corresponding absolute paths.
+- The original ArcFace evaluation outputs are in `~/aymane/face-recognition/outputs/evaluation/mobilefacenet_long_warmup/`.
+- The zero-margin outputs are in `~/aymane/face-recognition-defense/outputs/defense/mobilefacenet_no_arcface/`.
+
+## 8. Train the detector or run the webcam
+
+Download the WIDER FACE training/validation images and annotations before opening the YOLO notebook:
+
+```bash
+python -m src.data.download_widerface
+```
+
+This uses the public [CUHK dataset mirror](https://huggingface.co/datasets/CUHK-CSE/wider_face/tree/833d07e7bf3860f294242312fe95eed0561eeb17/data), pinned to a fixed revision. It downloads about 1.8 GB of archives, checks SHA-256 hashes, safely extracts files, and checks that all 12,880 training and 3,226 validation images match the annotation lists. Archives are cached under `data/source/wider_face/data/`; extracted images and annotations go under `data/raw/wider_face/`:
+
+```text
+data/raw/wider_face/
+|-- WIDER_train/images/
+|-- WIDER_val/images/
+`-- wider_face_split/
+    |-- wider_face_train_bbx_gt.txt
+    `-- wider_face_val_bbx_gt.txt
+```
+
+For a small download check without the image archives:
+
+```bash
+python -m src.data.download_widerface --annotations-only
+```
+
+If the accelerated Hugging Face backend stalls, use the standard HTTP backend (the mode verified for the full local download):
+
+```bash
+HF_HUB_DISABLE_XET=1 python -m src.data.download_widerface
+```
+
+In PowerShell, set `$env:HF_HUB_DISABLE_XET="1"` before the Python command.
+
+The annotations-only check is not sufficient for training. The full command reuses cached downloads; rerunning extraction safely replaces files. Use `--archive-dir` and `--output-dir` to choose other locations, then set `WIDER_FACE_ROOT` to the extracted location before starting Jupyter. No Hugging Face login is required for this public source. Follow the [dataset's usage terms](https://mmlab.ie.cuhk.edu.hk/projects/WIDERFace/index.html).
+
+Open `notebooks/face_detection.ipynb` and run preparation before training/validation. Labels and dataset configuration are generated under `data/processed/wider_yolo/`; training runs go under `outputs/detection/`. Validation expects a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+
+After running the notebook's data-preparation cells, the same training function can be launched directly on the server:
+
+```bash
+python -m src.train_yolo --device 0
+```
+
+Defaults: pretrained `yolo11n.pt`, 50 epochs, batch 8, 640-pixel images, AdamW with initial learning rate 0.002, and two loader workers. Ultralytics may fetch initial weights on first use. Both the notebook and CLI call `src.train_yolo.train_yolo`; changing that function changes both workflows. Existing run directories are protected: use `--output outputs/detection/new_run` for another experiment.
+
+Find `weights/best.pt`, `weights/last.pt`, `results.csv`, `args.yaml` and the generated training/validation figures under the chosen run directory. `results.csv` contains the per-epoch losses and validation measures used for later plots. To evaluate the new best checkpoint in the notebook, set `MODEL_PATH` to that run's `weights/best.pt` (the notebook's default path is for an externally supplied checkpoint).
+
+For the webcam, run on a computer with a camera and graphical desktop:
+
+```bash
+python -m app.webcam2 --camera 0
+```
+
+The demo expects YOLO weights at `checkpoints/best (1).pt`, recognition weights at `checkpoints/mobilefacenet_best.pt`, and reference photos under `data/known_people/<name>/`. The YuNet landmark model and its license are bundled in `app/assets/`.
+
+Controls: **E** temporary enrollment, **V** video enrollment, **C** clear temporary references, **+/-** change threshold, **Q** quit. Calibrate the threshold for the camera. The webcam uses OpenCV for final resizing, whereas the training loader uses PIL.
+
+## 9. Run the tests
+
+```bash
+python -m unittest discover -s tests -t . -v
+```
+
+| Test file | Coverage |
+| --- | --- |
+| [test_widerface_download.py](tests/test_widerface_download.py) | WIDER FACE archive checksums, extraction layout, unsafe ZIP rejection, CRC failure and optional live download |
+| [test_download.py](tests/test_download.py) | Download arguments, authentication and required files; optional live access |
+| [test_data_pipeline.py](tests/test_data_pipeline.py) | Extraction, exploration paths, alignment, incomplete landmarks, splits and normalization |
+| [test_yolo_training.py](tests/test_yolo_training.py) | Real YOLO11n CPU/CUDA training, changed weights, validation losses, checkpoint reload and inference |
+| [test_training.py](tests/test_training.py) | Both margin variants, checkpoints, real embedding extraction/resume and evaluation |
+| [test_recognition_evaluation.py](tests/test_recognition_evaluation.py) | Known expected metrics, calibration thresholds, identity separation and error exports |
+| [test_embedding_notebook.py](tests/test_embedding_notebook.py) | Matched projection samples and figure exports |
+| [test_webcam.py](tests/test_webcam.py) | Reference matching, image preprocessing, box clipping, YuNet and optional local checkpoint checks |
+| [test_webcam_loading.py](tests/test_webcam_loading.py) | Checkpoint and preprocessing compatibility |
+
+The tests generate tiny image fixtures and temporary models; they do not overwrite project data. The GPU test runs automatically when CUDA is available. To run it alone:
+
+```bash
+python -m unittest tests.test_training.TrainingTests.test_cuda_amp_training_for_both_margins -v
+```
+
+It must finish with `OK` without being skipped to count as a GPU check. The small GPU workflow has passed on the team's server. It does not reproduce the full 20-epoch results.
+
+For the YOLO CUDA/AMP check on the server:
+
+```bash
+env LD_LIBRARY_PATH=/lib/x86_64-linux-gnu python -m unittest tests.test_yolo_training.YoloTrainingTests.test_cuda_yolo_training_validation_and_checkpoint_reload -v
+```
+
+This test trains YOLO11n for one epoch on generated box images, validates, saves and reloads checkpoints, and runs inference. It checks finite losses and changed parameters rather than a minimum mAP. The fixture starts from the installed architecture YAML; it does not fetch pretrained weights. Depending on the installed Ultralytics version, its own GPU AMP compatibility probe may fetch a small model. The test checks AdamW optimizer step counts and changes across all trainable tensors, and prints the initial/final AMP loss scale. The CUDA fixture has 256 training images and sets nominal batch size to 2, matching its minibatch size. This permits an optimizer attempt every minibatch while AMP adjusts its loss scale. Full training retains nominal batch size 64; the CLI exposes it as `--nominal-batch-size`. It must finish with `OK` without being skipped. CPU smoke training passed locally, and the CUDA/AMP smoke test passed on the team's Tesla T4 with 122 AdamW updates and 250 changed trainable tensors. This does not reproduce full-dataset accuracy.
+
+For the live dataset-access check after `hf auth login`:
+
+```bash
+RUN_DATASET_NETWORK_TEST=1 python -m unittest tests.test_download.DownloadTests.test_live_dataset_access -v
+```
+
+This checks access to the large archives and downloads only a small filename list. In PowerShell, set `$env:RUN_DATASET_NETWORK_TEST="1"` before the Python command and remove it afterward with `Remove-Item Env:RUN_DATASET_NETWORK_TEST`.
+
+For the WIDER FACE live check (archive metadata plus the small annotation ZIP):
+
+```bash
+RUN_WIDERFACE_NETWORK_TEST=1 python -m unittest tests.test_widerface_download.WiderFaceDownloadTests.test_live_archive_access_and_annotation_download -v
+```
+
+The normal suite keeps this network test disabled. It never downloads the large image ZIPs. The full download command above checks those archives and the extracted dataset.
+
+## Code contracts and documentation
+
+Public Python functions/classes have docstrings describing their inputs, outputs and assumptions. For example, inspect the calibration rule with `help(src.evaluate_embeddings.far_threshold)` after importing that module, or read the function's docstring in your editor. The data-conversion functions in the detector notebook are documented too.
+
+### Image and label formats
+
+- VGGFace2 raw/aligned images live under `<root>/<identity>/*.jpg`. Landmark CSV rows use `NAME_ID` without `.jpg` and five `P1X,P1Y,...,P5X,P5Y` pixel-coordinate pairs.
+- Recognition split CSVs have `path,label` columns. Paths are relative to the `image_root` recorded in split metadata; labels index `class_to_idx`. Both train and validation include the training identities but use different images.
+- MobileFaceNet takes `N x 3 x 112 x 112` RGB tensors normalized with `(pixel - 127.5) / 128` and returns `N x 128` unit vectors. The training head adds the target-class angular margin before cross-entropy. Gallery search uses the backbone without the head.
+- WIDER FACE annotations contain an image path, a face count and pixel bounding-box records. The notebook clips boxes to image bounds and writes YOLO rows `0 center_x center_y width height`, normalized to image dimensions. Zero-face images retain empty label files.
+
+### Checkpoints and cached embeddings
+
+MobileFaceNet checkpoints contain `config`, `metadata`, `model`, `head`, optimizer/scheduler/scaler state, epoch/batch progress, history, diagnostics and RNG states. `best.pt` is selected by internal validation classification accuracy, not the final test identification score. Resume requires the original training settings and split fingerprint.
+
+An embedding cache contains `embeddings`, `labels`, `paths`, `identities`, `completed`, `signature`, `protocol` and `training_config`. Row i refers to the same image in every row-aligned field. The signature records checkpoint/manifest hashes, normalization and extraction precision. The protocol lists the disjoint calibration/evaluation identities. Partial caches resume only when their signature matches; they are atomically replaced when complete.
+
+YOLO checkpoints follow Ultralytics' format and are loaded with `YOLO(path)`. They are separate from the MobileFaceNet checkpoint format.
+
+### Reading the evaluation outputs
+
+JSON rates are fractions: `0.9471` means approximately 94.71%. Cosine scores and thresholds are similarities, not probabilities. Calibration chooses thresholds on reserved identities; evaluation applies them unchanged to other identities. Tied calibration scores are handled conservatively.
+
+Verification asks whether two images match; FAR/TAR count decisions per pair. Closed-set identification ranks a query against enrolled identities, using the normalized mean of five gallery embeddings per identity. Open-set search also tests unknown identities: FPIR is per unknown search, and TPIR requires both acceptance and the correct first identity. Bootstrap intervals resample identities with fixed gallery/predictions; model timing excludes detection, preprocessing and gallery search.
+
+The webcam uses the best individual reference-photo score rather than the offline evaluation's five-photo mean prototype. Its preprocessing and capture conditions also differ, so offline thresholds must not be presented as a validated camera threshold.
+
+## Recorded results and limits
+
+| Measure | Without margin | With margin |
+| --- | ---: | ---: |
+| Closed-set Rank-1 | 92.77% | 94.71% |
+| Closed-set Rank-5 | 97.18% | 97.32% |
+| Macro-F1 | 0.9142 | 0.9353 |
+| Verification ROC AUC | 0.97790 | 0.97894 |
+| Approximate verification EER | 7.35% | 6.36% |
+| Open-set TPIR at the 0.1% calibration FPIR target | 60.43% | 81.99% |
+| Actual final FPIR at that threshold | 0.511% | 0.353% |
+
+Recorded detection performance: 67.47% mAP@0.50 and 35.70% mAP@0.50:0.95 on the converted WIDER FACE validation set (3,226 images, 39,696 annotations).
+
+These are single-run results from a custom protocol. Recognition was evaluated on aligned crops independently of the detector. Test identities were inspected during development; near-duplicate/session separation remains unverified. Bootstrap intervals condition on fixed galleries and predictions. The original detector was trained on Kaggle; its original per-epoch CSV is absent. Full-dataset runs, full detector training and camera hardware are separate from the small automated checks. Tracking and deployment remain future work.
+
+Datasets, weights, embeddings, generated JSON metrics and individual predictions are ignored by Git. Keep local outputs if you need to plot historical results; regeneration requires the matching data and checkpoints. Existing local JSON copies are under `outputs/reports/`.

@@ -41,9 +41,26 @@ embeddings/
 *.pt
 *.pth
 *.ckpt
+*.safetensors
+*.onnx
+*.engine
+*.npz
+*.npy
+*.tar.gz
+/runs/
+**/identification_predictions.csv
+**/identity_metrics.csv
+**/identification_labels.json
+**/gallery.json
 # Editor and OS files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 /tmp/
+
+# Small licensed landmark model required by the webcam demo
+!/app/assets/face_detection_yunet_2023mar.onnx
+
+# Generated evaluation reports and training histories
+/reports/**/*.json

@@ -163,8 +163,8 @@ def save_tables(output, counts, rows):
         writer.writerows(rows)
 
 
-def explore(root="data/raw/vggface2/test", output="outputs/image_exploration",
-            sample_size=1000, seed=42, list_path="data/raw/vggface2/lists/test_list.txt"):
+def explore(root="data/raw/test", output="outputs/image_exploration",
+            sample_size=1000, seed=42, list_path="data/source/meta/test_list.txt"):
     """Run the inventory, sample checks, and report generation in order."""
     if sample_size < 1:
         raise ValueError("sample_size must be positive")
@@ -233,12 +233,13 @@ def explore(root="data/raw/vggface2/test", output="outputs/image_exploration",
 
 
 def main():
+    """Audit a reproducible image sample and save counts, metadata and figure grids."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default="data/raw/vggface2/test")
+    parser.add_argument("--root", default="data/raw/test")
     parser.add_argument("--output", default="outputs/image_exploration")
     parser.add_argument("--sample-size", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--list-path", default="data/raw/vggface2/lists/test_list.txt")
+    parser.add_argument("--list-path", default="data/source/meta/test_list.txt")
     args = parser.parse_args()
     explore(args.root, args.output, args.sample_size, args.seed, args.list_path)
 

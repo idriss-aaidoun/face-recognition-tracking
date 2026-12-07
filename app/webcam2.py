@@ -25,6 +25,7 @@ WINDOW = "Face recognition prototype"
 
 def face_tensor(face):
     # shortcut: final resize remains OpenCV linear; confirm against the training loader.
+    """Resize an aligned BGR face to 112 x 112, convert to RGB and normalize CHW pixels."""
     face = cv2.resize(face, (112, 112))
     rgb = cv2.cvtColor(face, cv2.COLOR_BGR2RGB)
     pixels = (rgb.astype(np.float32) - 127.5) / 128.0
@@ -32,6 +33,7 @@ def face_tensor(face):
 
 
 def crop_faces(frame, boxes, aligner):
+    """Clamp boxes to the frame and return aligned tensors (or None) with pixel coordinates."""
     height, width = frame.shape[:2]
     faces, coordinates = [], []
     for x1, y1, x2, y2 in boxes:
@@ -46,6 +48,7 @@ def crop_faces(frame, boxes, aligner):
 
 
 def detect_faces(detector, frame, device, aligner):
+    """Run YOLO at confidence 0.5 and attempt landmark alignment for each face box."""
     result = detector.predict(frame, conf=0.5, device=str(device),
                               verbose=False, save=False)[0]
     return crop_faces(frame, result.boxes.xyxy.cpu().numpy(), aligner)
@@ -53,6 +56,10 @@ def detect_faces(detector, frame, device, aligner):
 
 @torch.inference_mode()
 def load_library(directory, detector, recognizer, device, aligner):
+    """Embed reference photos containing exactly one usable aligned face.
+
+    Return parallel name/embedding lists, retaining one reference per photo.
+    Unreadable or ambiguous images are skipped with a diagnostic message."""
     names, references = [], []
     for person in sorted(directory.iterdir()):
         if not person.is_dir():
@@ -77,6 +84,7 @@ def load_library(directory, detector, recognizer, device, aligner):
 
 
 def match_face(embedding, names, references, threshold):
+    """Compare a normalized embedding with reference photos and threshold its best cosine score."""
     if not references:
         return "Unknown", None
     scores = torch.stack(references) @ embedding
@@ -189,6 +197,7 @@ def enroll_from_video(camera, detector, recognizer, device, aligner, library, na
 
 
 def main():
+    """Run the local camera prototype with reference loading and interactive enrollment."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--threshold", type=float, default=0.35,
@@ -206,7 +215,7 @@ def main():
     recognizer_path = ROOT / "checkpoints/mobilefacenet_best.pt"
     for path in (detector_path, recognizer_path):
         if not path.is_file():
-            parser.error(f"Missing trained checkpoint: {path}. See app/WEBCAM.md.")
+            parser.error(f"Missing trained checkpoint: {path}. See README.md.")
     detector = YOLO(detector_path)
     recognizer = load_recognizer(recognizer_path, device)
     aligner = FaceAligner(ROOT / "app/assets/face_detection_yunet_2023mar.onnx")

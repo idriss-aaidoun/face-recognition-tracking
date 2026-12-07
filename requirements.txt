@@ -1,13 +1,23 @@
-# Initial image-identification dependencies; no version pins or hardware-specific builds.
+# Python 3.12+. Data, training, evaluation, notebooks and webcam demo.
+# Install the appropriate CUDA PyTorch build first; these minimums retain it.
 torch>=2.6
-torchvision
-huggingface_hub
-Pillow
-numpy
-scikit-learn
-matplotlib
-PyYAML
-jupyter
-gradio
+torchvision>=0.21
+
+# Dataset access, preprocessing and evaluation
+huggingface_hub>=0.26
+Pillow>=10
+numpy>=1.26
 opencv-python>=4.8
+scikit-learn>=1.5
+threadpoolctl>=3
+matplotlib>=3.8
+tqdm>=4.66
+
+# Notebooks
+jupyterlab>=4
+PyYAML>=6
+
+# YOLO face detector and webcam demo
 ultralytics>=8.4.211
+
+# Linux containers need libGL.so.1 (Ubuntu package: libgl1). See README.md.

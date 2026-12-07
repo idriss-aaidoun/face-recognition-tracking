@@ -1,3 +1,5 @@
+"""Webcam helpers and optional supplied-checkpoint checks, without opening a camera."""
+
 import unittest
 import tempfile
 from pathlib import Path
@@ -10,7 +12,7 @@ from ultralytics import YOLO
 
 from src.data.alignment import TEMPLATE, FaceAligner, align_face, similarity_matrix
 from src.models.mobilefacenet import load_recognizer
-from app.webcam import ROOT, crop_faces, face_tensor, load_library, match_face
+from app.webcam2 import ROOT, crop_faces, face_tensor, load_library, match_face
 
 
 class PipelineTest(unittest.TestCase):
@@ -32,7 +34,7 @@ class PipelineTest(unittest.TestCase):
                 self.assertTrue(cv2.imwrite(str(person / name), cv_image))
             (person / "broken.jpg").write_bytes(b"invalid image")
             face = torch.zeros(3, 112, 112)
-            with patch("app.webcam.detect_faces", side_effect=[([], []), ([face], []), ([face], [])]):
+            with patch("app.webcam2.detect_faces", side_effect=[([], []), ([face], []), ([face], [])]):
                 names, references = load_library(Path(directory), None,
                                                 lambda x: torch.ones(1, 128), "cpu", None)
             self.assertEqual(names, ["Alice", "Alice"])
