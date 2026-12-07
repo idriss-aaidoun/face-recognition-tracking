@@ -23,8 +23,8 @@ class YoloTrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             dataset = root / "dataset"
-            # Give CUDA loss scaling enough minibatches to settle before checking weight updates.
-            training_images = 32 if device == "0" else 4
+            # Gradient accumulation reduces optimizer attempts; allow AMP startup backoff on CUDA.
+            training_images = 256 if device == "0" else 4
             for split, count in (("train", training_images), ("val", 2)):
                 for index in range(count):
                     image = dataset / "images" / split / f"{index}.jpg"
@@ -44,13 +44,26 @@ class YoloTrainingTests(unittest.TestCase):
                 model = YOLO(*args, **kwargs)
 
                 def before_training(trainer):
-                    observed["before"] = next(trainer.model.parameters()).detach().cpu().clone()
+                    observed["before"] = {
+                        name: parameter.detach().cpu().clone()
+                        for name, parameter in trainer.model.named_parameters() if parameter.requires_grad
+                    }
+                    observed["initial_scale"] = trainer.scaler.get_scale()
                     self.assertEqual(next(trainer.model.parameters()).device.type,
                                      "cuda" if device == "0" else "cpu")
                     self.assertEqual(bool(trainer.amp), device == "0")
 
                 def after_training(trainer):
-                    observed["after"] = next(trainer.model.parameters()).detach().cpu().clone()
+                    parameters = dict(trainer.model.named_parameters())
+                    observed["changed"] = [
+                        name for name, initial in observed["before"].items()
+                        if not torch.equal(initial, parameters[name].detach().cpu())
+                    ]
+                    observed["optimizer_steps"] = max(
+                        (float(state["step"]) for state in trainer.optimizer.state.values() if "step" in state),
+                        default=0,
+                    )
+                    observed["final_scale"] = trainer.scaler.get_scale()
 
                 model.add_callback("on_train_start", before_training)
                 model.add_callback("on_train_end", after_training)
@@ -63,7 +76,12 @@ class YoloTrainingTests(unittest.TestCase):
                 metrics = train_yolo(config, output, weights="yolo11n.yaml", epochs=1,
                                      batch_size=2, image_size=64, device=device, workers=0,
                                      amp=device == "0", plots=False)
-            self.assertFalse(torch.equal(observed["before"], observed["after"]))
+            diagnostic = (f"optimizer steps={observed['optimizer_steps']:g}; "
+                          f"AMP scale={observed['initial_scale']:g}->{observed['final_scale']:g}; "
+                          f"changed trainable tensors={len(observed['changed'])}")
+            print("YOLO update check:", diagnostic, flush=True)
+            self.assertGreater(observed["optimizer_steps"], 0, diagnostic)
+            self.assertTrue(observed["changed"], diagnostic)
             for name in ("last.pt", "best.pt"):
                 path = output / "weights" / name
                 self.assertTrue(path.is_file())
