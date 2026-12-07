@@ -1,4 +1,0 @@
-# Install requirements.txt first, then uninstall opencv-python-headless.
-# YOLO's dependencies include the regular OpenCV build used by the webcam.
-opencv-python>=4.8
-ultralytics>=8.3

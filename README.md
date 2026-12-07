@@ -1,44 +1,36 @@
 # Face detection and recognition
 
-A university project using YOLO11n for face detection and MobileFaceNet for 128-dimensional face embeddings. The recognition experiment compares the same network trained from scratch with and without the ArcFace angular margin.
+YOLO11n detects faces. MobileFaceNet converts aligned faces into normalized 128-dimensional embeddings for verification and identification. The recognition comparison trains the same MobileFaceNet from scratch with an ArcFace margin of 0.5 and with no angular margin.
 
-## Recorded results
+## Where to find things
 
-| Metric | Without margin | With margin |
-| --- | ---: | ---: |
-| Closed-set Rank-1 | 92.77% | 94.71% |
-| Closed-set Rank-5 | 97.18% | 97.32% |
-| Macro-F1 | 0.9142 | 0.9353 |
-| Verification ROC AUC | 0.97790 | 0.97894 |
-| Approximate verification EER | 7.35% | 6.36% |
-| Verification TAR, calibrated at 0.1% FAR | 65.91% | 80.52% |
-| Actual verification FAR at that threshold | 0.139% | 0.125% |
-| Open-set TPIR, calibrated at 0.1% FPIR | 60.43% | 81.99% |
-| Actual open-set FPIR at that threshold | 0.511% | 0.353% |
+| What you want | File or folder |
+| --- | --- |
+| Install dependencies | [requirements.txt](requirements.txt) |
+| Download VGGFace2 | [src/data/download.py](src/data/download.py) |
+| Extract image archives | [src/data/extract.py](src/data/extract.py) |
+| Verify downloaded image paths | [src/data/verify.py](src/data/verify.py) |
+| Explore images and generate sample grids | [notebooks/01_data_exploration.ipynb](notebooks/01_data_exploration.ipynb), [src/data/explore_images.py](src/data/explore_images.py) |
+| Summarize the downloaded filename lists | [src/data/explore.py](src/data/explore.py) |
+| Align faces using five landmarks | [src/data/prepare.py](src/data/prepare.py), [src/data/alignment.py](src/data/alignment.py) |
+| Create training and validation splits | [src/data/make_splits.py](src/data/make_splits.py) |
+| Image resizing, augmentation and normalization | [src/data/face_dataset.py](src/data/face_dataset.py) |
+| MobileFaceNet architecture | [src/models/mobilefacenet.py](src/models/mobilefacenet.py) |
+| ArcFace head and angular-margin calculation | [src/models/arcface.py](src/models/arcface.py) |
+| Train either recognition variant | [src/train_mobileface.py](src/train_mobileface.py) |
+| Extract embeddings from a trained model | [src/extract_test_embeddings.py](src/extract_test_embeddings.py) |
+| Verification and closed-set identification | [src/evaluate_embeddings.py](src/evaluate_embeddings.py) |
+| Unknown rejection, confidence intervals and visual errors | [src/evaluate_additional.py](src/evaluate_additional.py) |
+| Visualize both embedding spaces | [notebooks/02_embedding_comparison.ipynb](notebooks/02_embedding_comparison.ipynb) |
+| Train and evaluate YOLO11n | [notebooks/face_detection.ipynb](notebooks/face_detection.ipynb) |
+| Run the webcam demo | [app/webcam2.py](app/webcam2.py) |
+| Automated reproducibility checks | [tests/](tests/) |
+| Original ArcFace training settings | [configs/mobilefacenet_arcface_long_warmup.json](configs/mobilefacenet_arcface_long_warmup.json) |
+| Selected presentation figures | [reports/figures/](reports/figures/) |
 
-Detection: **67.47% mAP@0.50**, **35.70% mAP@0.50:0.95** on the converted WIDER FACE validation set (3,226 images, 39,696 annotations).
+## 1. Install the environment
 
-These are recorded single-run results, not measurements rerun by cloning this repository. Recognition was evaluated on aligned VGGFace2 crops independently of the detector. The webcam is a prototype; tracking and deployment are future work.
-
-## Repository guide
-
-- [PROJECT_DEFENSE.md](PROJECT_DEFENSE.md): slide outline, speaker notes and limitations.
-- `src/data/`: download, extract, inspect, align and split VGGFace2.
-- `src/models/`: MobileFaceNet and its ArcFace classification head.
-- `src/train_mobileface.py`: one trainer for both margin settings, with checkpoint resume and JSON history.
-- `src/extract_test_embeddings.py`: resumable extraction with checkpoint and image-manifest fingerprints.
-- `src/evaluate_embeddings.py`: verification and closed-set identification.
-- `src/evaluate_additional.py`: open-set identification, bootstrap intervals, error examples, quality and model timing.
-- `notebooks/`: data exploration, YOLO training/evaluation and embedding visualization.
-- `app/webcam2.py`: webcam detection, alignment, recognition and enrollment.
-- `reports/figures/`: selected figures for the defense. Generated metric and history JSON files are ignored; evaluation writes them under the selected output directory.
-- `tests/`: focused checks for evaluation correctness, checkpoint loading and matched embedding plots.
-
-Datasets, weights, embeddings, individual predictions and enrollment photos are excluded from Git. Generated outputs belong under `outputs/`. Metric JSON files can be regenerated with the evaluation commands below, using the original datasets, checkpoints and cached embeddings. Training histories are produced during training. Existing local JSON copies have been moved to `outputs/reports/`, which is ignored.
-
-## Environment
-
-Use Python 3.12 or newer and run commands from the repository root. Training and extraction default to CUDA; install a CUDA-enabled PyTorch build for full runs. Both commands also accept `--device cpu` for small reproducibility checks. Cached-embedding evaluation runs on CPU.
+Use Python 3.12 or newer. Run all commands from the repository root.
 
 ```bash
 python3 -m venv .venv
@@ -46,57 +38,111 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-On Windows, activate with `.venv\Scripts\Activate.ps1`.
+On Windows, activate with `.venv\Scripts\Activate.ps1`. Keep an existing working CUDA-enabled PyTorch/torchvision installation; the requirements use minimum versions. Training and extraction default to CUDA. Both accept `--device cpu` for small checks.
 
-`requirements.txt` covers data preparation, recognition training, evaluation, tests and notebooks. It uses `opencv-python-headless` so a Linux container does not require `libGL.so.1`. If regular OpenCV is already installed on the server, replace it before installing requirements:
+There is one requirements file for the whole project. It includes regular OpenCV for YOLO and the webcam. On an Ubuntu server/container, install its missing graphical runtime library first:
 
 ```bash
-python -m pip uninstall -y opencv-python opencv-contrib-python
-python -m pip install -r requirements.txt
+sudo apt-get update
+sudo apt-get install -y libgl1
 ```
 
-Keep the server's working CUDA-enabled PyTorch/torchvision installation; the requirements specify minimum versions rather than forcing a replacement. For YOLO training or a webcam on a graphical desktop, install the core requirements first, then switch OpenCV builds:
+If you previously installed headless OpenCV, switch builds before installing the merged requirements. The builds share `cv2` and should not coexist:
 
 ```bash
 python -m pip uninstall -y opencv-python-headless opencv-contrib-python-headless
-python -m pip install -r requirements-desktop.txt
+python -m pip install -r requirements.txt
 ```
 
-The OpenCV builds share the `cv2` module and must not coexist. The desktop dependencies include Ultralytics, which requires regular OpenCV. Use a separate desktop environment if the server must remain headless.
-
-## Prepare VGGFace2
-
-Use authorized dataset access and authenticate with `hf auth login`, then:
+Check the environment:
 
 ```bash
+python -c "import cv2, torch; print('OpenCV:', cv2.__version__); print('CUDA:', torch.cuda.is_available())"
+```
+
+On the existing server, the earlier CUDA driver-library conflict was resolved by prefixing GPU commands with `env LD_LIBRARY_PATH=/lib/x86_64-linux-gnu`. This is specific to that server.
+
+## 2. Download and extract VGGFace2
+
+Authenticate with your authorized Hugging Face account, then download the pinned dataset revision:
+
+```bash
+hf auth login
 python -m src.data.download
 python -m src.data.extract --split both
 python -m src.data.verify --split both
+```
+
+Where the data goes:
+
+| Content | Location |
+| --- | --- |
+| Original image archives | `data/source/data/vggface2_train.tar.gz`, `data/source/data/vggface2_test.tar.gz` |
+| Filename lists and landmark archive | `data/source/meta/` |
+| Extracted training images | `data/raw/train/<identity>/*.jpg` |
+| Extracted test images | `data/raw/test/<identity>/*.jpg` |
+
+If you already have the archives, place them in those source locations and skip downloading. Preprocessing also needs `data/source/meta/bb_landmark.tar.gz`.
+
+## 3. Explore the images
+
+Start Jupyter:
+
+```bash
+python -m jupyter lab
+```
+
+Open `notebooks/01_data_exploration.ipynb` and run its cells. It counts identities and images, checks a sample, and displays image grids and size/brightness plots. By default it reads `data/raw/test` and compares its paths with `data/source/meta/test_list.txt`.
+
+To explore training images instead, change the notebook's audit call to:
+
+```python
+report = explore(
+    root="data/raw/train",
+    list_path="data/source/meta/train_list.txt",
+    sample_size=1000,
+    seed=42,
+)
+```
+
+Find the generated figures, CSV tables and `summary.json` in `outputs/image_exploration/`. For a filename-list summary without decoding images, run `python -m src.data.explore`; its output goes to `outputs/data_exploration/`.
+
+## 4. Align faces and create splits
+
+```bash
 python -m src.data.prepare --split both --limit 0
 python -m src.data.make_splits --seed 42
 ```
 
-For existing archives, place `vggface2_train.tar.gz` and `vggface2_test.tar.gz` in `data/source/data/`, and `bb_landmark.tar.gz` in `data/source/meta/`; skip the download command. Alignment uses the supplied five landmarks to fit rotation, uniform scale and translation, writes 224 x 224 crops, then the training loader resizes to 112 x 112. Splits are approximately 90/10 within each training identity.
+Alignment reads the supplied eye, nose and mouth landmarks, fits rotation/scale/translation to a fixed template, and writes 224 x 224 images. The loader resizes them to 112 x 112 and normalizes RGB pixels with `(pixel - 127.5) / 128`.
 
-For exploration, open `notebooks/01_data_exploration.ipynb`. Its default audit reads `data/raw/test` and compares it with `data/source/meta/test_list.txt`, matching the download/extraction commands above. To explore training data, call `explore(root="data/raw/train", list_path="data/source/meta/train_list.txt")` in its audit cell. The notebook records the earlier test-set development pilot. `python -m src.data.explore` summarizes the same locally downloaded filename lists without a second download source.
+| Output | Location |
+| --- | --- |
+| Aligned training/test images | `data/aligned/train/`, `data/aligned/test/` |
+| Alignment recipe | `data/aligned/preprocessing.json` |
+| Alignment error logs | `outputs/logs/alignment_train_errors.csv`, `outputs/logs/alignment_test_errors.csv` |
+| Training/validation image lists | `data/splits/mobilefacenet/train.csv`, `data/splits/mobilefacenet/val.csv` |
+| Class mapping, image root and split counts | `data/splits/mobilefacenet/metadata.json` |
 
-## Train the two recognition models
+Splits are approximately 90/10 within each training identity. Existing split files are protected from overwriting; use a different `--output` for a new split.
 
-Both runs start with random weights and use the same split, seed and 20-epoch budget. Cross-entropy is used in both cases. Setting the margin to zero gives scaled normalized softmax, not an unconstrained linear classifier.
+## 5. Train both recognition variants
+
+Both runs use random initialization, the same splits, seed and 20-epoch budget. Both use cross-entropy on normalized class logits. The angular margin and its warmup distinguish the two recipes.
 
 ```bash
-# ArcFace margin, with the recorded warmup schedule
+# With ArcFace angular margin
 python -m src.train_mobileface --epochs 20 --batch-size 128 --lr 0.02 --warmup-steps 1000 --margin 0.5 --margin-warmup-steps 22092 --scale 64 --seed 42 --output checkpoints/mobilefacenet_arcface_long_warmup
 
-# Same backbone and budget without the angular margin
+# Without angular margin
 python -m src.train_mobileface --epochs 20 --batch-size 128 --lr 0.02 --warmup-steps 1000 --margin 0 --margin-warmup-steps 0 --scale 64 --seed 42 --output checkpoints/mobilefacenet_no_arcface
 ```
 
-Use a new output directory for a new run. To resume, repeat the same arguments and append `--resume <output-directory>/last.pt`. The trainer saves `best.pt`, `last.pt`, `history.json`, `loss_curves.png`, configuration and run diagnostics. The original ArcFace configuration is retained under `configs/`; its exact historical source revision is unverified. The zero-margin training history has not been copied into this repository.
+Each output folder contains `best.pt`, `last.pt`, `history.json`, `loss_curves.png`, `config.json`, `run_environment.json` and `diagnostics.json`. Use a new folder for a fresh run. To resume, repeat the same arguments and append `--resume <output-folder>/last.pt`.
 
-## Evaluate either recognition model
+## 6. Evaluate a trained model
 
-Choose the checkpoint and a separate output directory for each model:
+Example for the zero-margin model:
 
 ```bash
 python -m src.extract_test_embeddings --checkpoint checkpoints/mobilefacenet_no_arcface/best.pt --root data/aligned/test --train-metadata data/splits/mobilefacenet/metadata.json --output outputs/defense/mobilefacenet_no_arcface
@@ -106,54 +152,96 @@ python -m src.evaluate_additional --base outputs/defense/mobilefacenet_no_arcfac
 python -m src.evaluate_additional --base outputs/defense/mobilefacenet_no_arcface --mode errors
 ```
 
-Replace the checkpoint and output paths with the ArcFace paths to evaluate that model. On the existing server, pass the absolute paths to the data and split metadata in `~/aymane/face-recognition/`.
+For the ArcFace model, change the checkpoint to `checkpoints/mobilefacenet_arcface_long_warmup/best.pt` and use a separate output folder such as `outputs/evaluation/mobilefacenet_long_warmup` in every command.
 
-The 500 test identities are separate from training classes. Of these, 100 calibrate thresholds and 400 provide final verification and closed-set results. Open-set search enrolls half of the 400 identities and treats the other half as unknown. Each model calibrates its own thresholds. Calibration targets are not guaranteed final error rates.
+Where to find results inside the chosen output folder:
 
-The embedding comparison notebook, `notebooks/02_embedding_comparison.ipynb`, plots the same 10 evaluation identities and 30 photos per identity from each cached extraction. Edit `FILES` and `OUTPUT` for your paths. It saves PNG, SVG and JSON. Its independent t-SNE panels illustrate local clusters; distances, orientation and cluster sizes are not directly comparable between panels.
+| File or directory | What it contains |
+| --- | --- |
+| `test_embeddings.pt` | Cached 128D embeddings and image/protocol metadata |
+| `extraction_metadata.json` | Checkpoint/image fingerprints and extraction settings |
+| `metrics/metrics.json` | AUC, EER, calibrated verification results, Rank-1/5 and macro-F1 |
+| `metrics/verification_pairs.npz` | Pair scores for ROC and similarity plots |
+| `metrics/identity_metrics.csv` | Per-identity identification measures |
+| `metrics/identification_predictions.csv` | Query-level predictions |
+| `metrics/*.png` | Verification ROC, score distributions and confusion previews |
+| `additional/open_set_metrics.json` | Unknown rejection and accepted correct-identification results |
+| `additional/confidence_intervals.json` | Identity-bootstrap 95% intervals |
+| `additional/*.png` | Correct/incorrect match examples and per-identity recall plot |
 
-## Detector notebook
+The 500 test identities are separate from training classes. Of these, 100 calibrate thresholds and 400 provide final verification and closed-set identification results. Open-set search enrolls 200 of the 400 and treats the other 200 as unknown. Calibration targets can differ from actual final error rates.
 
-Install `requirements-desktop.txt` as described above, then open `notebooks/face_detection.ipynb`. Put `WIDER_train/images`, `WIDER_val/images` and the `wider_face_split` annotation files under `data/raw/wider_face/`, or set `WIDER_FACE_ROOT`. The notebook converts boxes to YOLO labels, trains YOLO11n and evaluates a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+To visualize the two embedding spaces, open `notebooks/02_embedding_comparison.ipynb`, set `FILES` to the two caches and choose `OUTPUT`. It saves PNG, SVG and JSON files. Both panels use the same identities/photos; independent t-SNE layouts are illustrative and cannot establish quantitative improvement.
 
-The notebook is a reproduction workflow. The original detector was trained on Kaggle; its original per-epoch CSV and loss curves are not present here.
+## 7. Use the existing server data
 
-## Webcam prototype
+The existing server has data in `~/aymane/face-recognition/data` and the updated code in `~/aymane/face-recognition-defense`.
 
-Run on a computer with a camera and graphical desktop:
+- For training, append `--splits "$HOME/aymane/face-recognition/data/splits/mobilefacenet"` to the training command.
+- For extraction, use `--root "$HOME/aymane/face-recognition/data/aligned/test"` and `--train-metadata "$HOME/aymane/face-recognition/data/splits/mobilefacenet/metadata.json"`.
+- For exploration, set the notebook's `root` and `list_path` to the corresponding absolute paths.
+- The original ArcFace evaluation outputs are in `~/aymane/face-recognition/outputs/evaluation/mobilefacenet_long_warmup/`.
+- The zero-margin outputs are in `~/aymane/face-recognition-defense/outputs/defense/mobilefacenet_no_arcface/`.
+
+## 8. Train the detector or run the webcam
+
+For YOLO, open `notebooks/face_detection.ipynb`. Place `WIDER_train/images`, `WIDER_val/images` and the `wider_face_split` annotation files under `data/raw/wider_face/`, or set `WIDER_FACE_ROOT`. Run preparation before training/validation. Labels and dataset configuration are generated under `data/processed/wider_yolo/`; training runs go under `outputs/detection/`. Validation expects a checkpoint at `checkpoints/yolo11n_wider_face/best.pt`.
+
+For the webcam, run on a computer with a camera and graphical desktop:
 
 ```bash
 python -m app.webcam2 --camera 0
 ```
 
-Expected local weights: `checkpoints/best (1).pt` for YOLO and `checkpoints/mobilefacenet_best.pt` for MobileFaceNet. The small YuNet landmark model is bundled under `app/assets/` with its license. Reference photos go in `data/known_people/<name>/`.
+The demo expects YOLO weights at `checkpoints/best (1).pt`, recognition weights at `checkpoints/mobilefacenet_best.pt`, and reference photos under `data/known_people/<name>/`. The YuNet landmark model and its license are bundled in `app/assets/`.
 
-Controls: **E** temporary enrollment, **V** video enrollment, **C** clear temporary references, **+/-** change threshold, **Q** quit. The camera threshold needs local calibration. This prototype uses OpenCV for its final resize, whereas the training loader uses PIL.
+Controls: **E** temporary enrollment, **V** video enrollment, **C** clear temporary references, **+/-** change threshold, **Q** quit. Calibrate the threshold for the camera. The webcam uses OpenCV for final resizing, whereas the training loader uses PIL.
 
-## Checks and limitations
+## 9. Run the tests
 
 ```bash
 python -m unittest discover -s tests -t . -v
 ```
 
-The default suite uses small generated images in temporary directories, without downloading the dataset. It runs the actual preprocessing, training, extraction and evaluation code. Temporary models and metrics are deleted after each check; they do not represent recognition accuracy on VGGFace2.
-
-| Test file | What it checks |
+| Test file | Coverage |
 | --- | --- |
-| `tests/test_download.py` | Pinned download arguments, authentication failure, required files including landmarks; optional live access |
-| `tests/test_data_pipeline.py` | Real tiny archive extraction, traversal protection, default exploration/notebook paths, image grids, missing files, alignment geometry, incomplete landmarks, reproducible disjoint splits and pixel normalization |
-| `tests/test_training.py` | Actual CPU training for both margins, finite losses, changed weights, margin warmup, checkpoint reload, real embedding extraction including partial resume, verification/open-set/CI JSON exports; CUDA AMP check when a GPU is available |
-| `tests/test_recognition_evaluation.py` | Pair uniqueness, tied-score thresholds, known expected metrics, identity separation, stale-output protection and visual error exports |
-| `tests/test_embedding_notebook.py` | Matched image selection and PNG/SVG/JSON projection exports |
-| `tests/test_webcam_loading.py` | Checkpoint format and preprocessing compatibility |
+| [test_download.py](tests/test_download.py) | Download arguments, authentication and required files; optional live access |
+| [test_data_pipeline.py](tests/test_data_pipeline.py) | Extraction, exploration paths, alignment, incomplete landmarks, splits and normalization |
+| [test_training.py](tests/test_training.py) | Both margin variants, checkpoints, real embedding extraction/resume and evaluation |
+| [test_recognition_evaluation.py](tests/test_recognition_evaluation.py) | Known expected metrics, calibration thresholds, identity separation and error exports |
+| [test_embedding_notebook.py](tests/test_embedding_notebook.py) | Matched projection samples and figure exports |
+| [test_webcam_loading.py](tests/test_webcam_loading.py) | Checkpoint and preprocessing compatibility |
 
-The CUDA test is skipped on CPU-only machines. Run the live download access check separately after `hf auth login`:
+The tests generate tiny image fixtures and temporary models; they do not overwrite project data. The GPU test runs automatically when CUDA is available. To run it alone:
 
 ```bash
-# Linux: metadata requests for every required file, plus a small filename-list download
+python -m unittest tests.test_training.TrainingTests.test_cuda_amp_training_for_both_margins -v
+```
+
+It must finish with `OK` without being skipped to count as a GPU check. The small GPU workflow has passed on the team's server. It does not reproduce the full 20-epoch results.
+
+For the live dataset-access check after `hf auth login`:
+
+```bash
 RUN_DATASET_NETWORK_TEST=1 python -m unittest tests.test_download.DownloadTests.test_live_dataset_access -v
 ```
 
-In PowerShell, set `$env:RUN_DATASET_NETWORK_TEST="1"` before the same Python command, then remove it with `Remove-Item Env:RUN_DATASET_NETWORK_TEST` afterward. The live check verifies access to the large archives without downloading their full contents. Full-dataset extraction, the historical 20-epoch results, detector training and camera hardware require separate runs; passing these small checks does not establish those results.
+This checks access to the large archives and downloads only a small filename list. In PowerShell, set `$env:RUN_DATASET_NETWORK_TEST="1"` before the Python command and remove it afterward with `Remove-Item Env:RUN_DATASET_NETWORK_TEST`.
 
-This is a custom recognition protocol, not an official LFW or VGGFace2 benchmark reproduction. Test identities were inspected during development. Identity separation does not establish absence of near-duplicates or recording-session overlap. Bootstrap intervals condition on fixed gallery/predictions and exclude retraining uncertainty. Multiple training seeds and an untouched confirmation cohort would strengthen the comparison.
+## Recorded results and limits
+
+| Measure | Without margin | With margin |
+| --- | ---: | ---: |
+| Closed-set Rank-1 | 92.77% | 94.71% |
+| Closed-set Rank-5 | 97.18% | 97.32% |
+| Macro-F1 | 0.9142 | 0.9353 |
+| Verification ROC AUC | 0.97790 | 0.97894 |
+| Approximate verification EER | 7.35% | 6.36% |
+| Open-set TPIR at the 0.1% calibration FPIR target | 60.43% | 81.99% |
+| Actual final FPIR at that threshold | 0.511% | 0.353% |
+
+Recorded detection performance: 67.47% mAP@0.50 and 35.70% mAP@0.50:0.95 on the converted WIDER FACE validation set (3,226 images, 39,696 annotations).
+
+These are single-run results from a custom protocol. Recognition was evaluated on aligned crops independently of the detector. Test identities were inspected during development; near-duplicate/session separation remains unverified. Bootstrap intervals condition on fixed galleries and predictions. The original detector was trained on Kaggle; its original per-epoch CSV is absent. Full-dataset runs, detector training and camera hardware are separate from the small automated checks. Tracking and deployment remain future work.
+
+Datasets, weights, embeddings, generated JSON metrics and individual predictions are ignored by Git. Keep local outputs if you need to plot historical results; regeneration requires the matching data and checkpoints. Existing local JSON copies are under `outputs/reports/`.
