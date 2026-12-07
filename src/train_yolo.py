@@ -12,7 +12,7 @@ from ultralytics import YOLO
 
 def train_yolo(data, output="outputs/detection/yolo11_wider_face", *,
                weights="yolo11n.pt", epochs=50, batch_size=8, image_size=640,
-               device=0, workers=2, amp=True, plots=True):
+               device=0, workers=2, amp=True, plots=True, nominal_batch_size=64):
     """Train and validate a detector, returning Ultralytics' detection metrics.
 
     Args:
@@ -24,6 +24,8 @@ def train_yolo(data, output="outputs/detection/yolo11_wider_face", *,
         workers: Number of data-loader workers; use 0 for small checks.
         amp: Enable Ultralytics' hardware-checked automatic mixed precision.
         plots: Save training/validation figures when True.
+        nominal_batch_size: Target effective batch size used for gradient accumulation.
+            The full recipe uses 64; tiny smoke tests use their minibatch size.
 
     Raises:
         FileNotFoundError: If the prepared dataset YAML is missing.
@@ -38,11 +40,13 @@ def train_yolo(data, output="outputs/detection/yolo11_wider_face", *,
         raise FileNotFoundError(f"Missing {data}. Run the detection notebook's preparation cells first.")
     if output.exists():
         raise FileExistsError(f"Run directory already exists: {output}. Choose a new --output.")
+    if nominal_batch_size < 1:
+        raise ValueError("nominal_batch_size must be positive")
     model = YOLO(str(weights))
     return model.train(
         data=str(data), epochs=epochs, imgsz=image_size, batch=batch_size,
         device=device, workers=workers, amp=amp, plots=plots,
-        optimizer="AdamW", lr0=0.002, max_det=1968,
+        optimizer="AdamW", lr0=0.002, max_det=1968, nbs=nominal_batch_size,
         save=True, save_period=1, project=str(output.parent), name=output.name,
         exist_ok=False,
     )
@@ -56,13 +60,15 @@ def main():
     parser.add_argument("--weights", default="yolo11n.pt")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--nominal-batch-size", type=int, default=64,
+                        help="Target effective batch size for gradient accumulation")
     parser.add_argument("--image-size", type=int, default=640)
     parser.add_argument("--device", default="0", help="CUDA index, or cpu")
     parser.add_argument("--workers", type=int, default=2)
     args = parser.parse_args()
     train_yolo(args.data, args.output, weights=args.weights, epochs=args.epochs,
                batch_size=args.batch_size, image_size=args.image_size,
-               device=args.device, workers=args.workers)
+               device=args.device, workers=args.workers, nominal_batch_size=args.nominal_batch_size)
 
 
 if __name__ == "__main__":

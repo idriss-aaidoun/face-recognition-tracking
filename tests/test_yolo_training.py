@@ -23,7 +23,7 @@ class YoloTrainingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             dataset = root / "dataset"
-            # Gradient accumulation reduces optimizer attempts; allow AMP startup backoff on CUDA.
+            # Allow AMP startup backoff, with one update attempt per minibatch.
             training_images = 256 if device == "0" else 4
             for split, count in (("train", training_images), ("val", 2)):
                 for index in range(count):
@@ -49,6 +49,8 @@ class YoloTrainingTests(unittest.TestCase):
                         for name, parameter in trainer.model.named_parameters() if parameter.requires_grad
                     }
                     observed["initial_scale"] = trainer.scaler.get_scale()
+                    self.assertEqual(trainer.args.nbs, 2)
+                    self.assertEqual(trainer.accumulate, 1)
                     self.assertEqual(next(trainer.model.parameters()).device.type,
                                      "cuda" if device == "0" else "cpu")
                     self.assertEqual(bool(trainer.amp), device == "0")
@@ -75,7 +77,7 @@ class YoloTrainingTests(unittest.TestCase):
                  patch("ultralytics.data.utils.check_font"):
                 metrics = train_yolo(config, output, weights="yolo11n.yaml", epochs=1,
                                      batch_size=2, image_size=64, device=device, workers=0,
-                                     amp=device == "0", plots=False)
+                                     amp=device == "0", plots=False, nominal_batch_size=2)
             diagnostic = (f"optimizer steps={observed['optimizer_steps']:g}; "
                           f"AMP scale={observed['initial_scale']:g}->{observed['final_scale']:g}; "
                           f"changed trainable tensors={len(observed['changed'])}")
@@ -106,6 +108,14 @@ class YoloTrainingTests(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA GPU required for YOLO AMP training")
     def test_cuda_yolo_training_validation_and_checkpoint_reload(self):
         self.check_training("0")
+
+    def test_invalid_nominal_batch_fails_before_loading_weights(self):
+        with tempfile.TemporaryDirectory() as directory, patch("src.train_yolo.YOLO") as model:
+            config = Path(directory) / "data.yaml"
+            config.write_text("names: {0: face}\n")
+            with self.assertRaisesRegex(ValueError, "nominal_batch_size"):
+                train_yolo(config, Path(directory) / "run", nominal_batch_size=0)
+            model.assert_not_called()
 
     def test_missing_dataset_fails_before_loading_weights(self):
         with tempfile.TemporaryDirectory() as directory, patch("src.train_yolo.YOLO") as model:
