@@ -177,6 +177,10 @@ def prepare_split(split, args):
     print(f"\n{split}: {dict(counters)}")
     print(f"Error log: {error_path}")
 
+    processed = sum(counters.values())
+    if not args.limit and processed != EXPECTED_IMAGES[split]:
+        print(f"Incomplete landmark CSV: expected {EXPECTED_IMAGES[split]} rows, found {processed}.")
+        return False
     return counters["error"] == 0
 
 

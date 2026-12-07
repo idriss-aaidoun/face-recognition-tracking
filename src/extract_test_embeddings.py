@@ -16,6 +16,9 @@ from tqdm import tqdm
 from src.data.face_dataset import build_transform
 from src.models.mobilefacenet import MobileFaceNet
 
+EXPECTED_TEST = (500, 169396)
+CALIBRATION_IDENTITIES = 100
+
 
 class TestFaces(Dataset):
     def __init__(self, root):
@@ -56,6 +59,7 @@ def file_hash(path):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument(
         "--checkpoint",
         default="checkpoints/mobilefacenet_arcface_long_warmup/best.pt",
@@ -69,7 +73,8 @@ def main():
     )
     args = parser.parse_args()
 
-    if not torch.cuda.is_available():
+    device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable.")
     if args.batch_size < 1 or args.workers < 0:
         raise ValueError("Invalid batch size or worker count.")
@@ -80,9 +85,9 @@ def main():
     with open(args.train_metadata) as file:
         train_metadata = json.load(file)
     dataset = TestFaces(args.root)
-    if len(dataset.identities) != 500 or len(dataset) != 169396:
+    if (len(dataset.identities), len(dataset)) != EXPECTED_TEST:
         raise RuntimeError(
-            f"Expected 500 identities / 169396 images; "
+            f"Expected {EXPECTED_TEST[0]} identities / {EXPECTED_TEST[1]} images; "
             f"found {len(dataset.identities)} / {len(dataset)}."
         )
 
@@ -108,7 +113,8 @@ def main():
         "identities": len(dataset.identities),
         "embedding_dim": 128,
         "normalization": "(RGB_pixel - 127.5) / 128",
-        "precision": "CUDA autocast FP16; embeddings normalized in FP32",
+        "precision": ("CUDA autocast FP16; embeddings normalized in FP32"
+                      if device.type == "cuda" else "CPU FP32; embeddings normalized in FP32"),
         "protocol_seed": 42,
     }
 
@@ -116,8 +122,8 @@ def main():
     random.Random(42).shuffle(identities)
     protocol = {
         "description": "Custom VGGFace2 identity-disjoint calibration/evaluation",
-        "calibration_identities": sorted(identities[:100]),
-        "evaluation_identities": sorted(identities[100:]),
+        "calibration_identities": sorted(identities[:CALIBRATION_IDENTITIES]),
+        "evaluation_identities": sorted(identities[CALIBRATION_IDENTITIES:]),
     }
 
     output = Path(args.output)
@@ -190,7 +196,7 @@ def main():
         raise ValueError(f"Unsupported architecture: {architecture}")
     model = MobileFaceNet(embedding_dim=128)
     model.load_state_dict(weights, strict=True)
-    model = model.cuda().eval()
+    model = model.to(device).eval()
     del checkpoint, weights
 
     options = {}
@@ -206,11 +212,11 @@ def main():
         batch_size=args.batch_size,
         shuffle=False,
         num_workers=args.workers,
-        pin_memory=True,
+        pin_memory=device.type == "cuda",
         **options,
     )
 
-    print("GPU:", torch.cuda.get_device_name(0))
+    print("Device:", torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU")
     print(f"Calibration identities: {len(protocol['calibration_identities'])} | "
           f"Final evaluation identities: {len(protocol['evaluation_identities'])}")
     print("No training or classification head is used.", flush=True)
@@ -225,9 +231,9 @@ def main():
     try:
         with torch.inference_mode():
             for batch_index, (images, _) in enumerate(loader, start=1):
-                images = images.cuda(non_blocking=True)
+                images = images.to(device, non_blocking=True)
 
-                with torch.autocast("cuda", dtype=torch.float16):
+                with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
                     features = model(images)
 
                 if features.shape != (len(images), 128):

@@ -1,6 +1,6 @@
 """Count images and people using the official filename lists.
 
-Download the small train and test lists, not the image archives.
+Read the train and test lists saved by src.data.download.
 Count unique image paths for each person and check for repeated lines.
 Save the counts as CSV files and a JSON summary in outputs/data_exploration.
 
@@ -11,27 +11,8 @@ import argparse
 import csv
 import json
 import statistics
-import urllib.request
 from collections import Counter
 from pathlib import Path
-from urllib.parse import quote
-
-REPO_ID = "RichardErkhov/VGGFace2"
-
-
-def download_list(split, root, revision="main"):
-    """Download one list, or reuse the local copy if it already exists."""
-    path = Path(root) / f"{split}_list.txt"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        url = (f"https://huggingface.co/datasets/{REPO_ID}/resolve/"
-               f"{quote(revision, safe='')}/data/{split}_list.txt")
-        temporary = path.with_suffix(".txt.part")
-        print(f"Downloading filename list: {split}", flush=True)
-        urllib.request.urlretrieve(url, temporary)
-        temporary.replace(path)
-    return path
-
 
 def valid_image_path(name):
     """A list entry should look like n000001/0001_01.jpg."""
@@ -97,15 +78,16 @@ def inspect_list(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lists-dir", type=Path, default=Path("data/raw/vggface2/lists"))
+    parser.add_argument("--lists-dir", type=Path, default=Path("data/source/meta"))
     parser.add_argument("--output", type=Path, default=Path("outputs/data_exploration"))
-    parser.add_argument("--revision", default="main")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     reports = {}
     identities = {}
     for split in ("train", "test"):
-        path = download_list(split, args.lists_dir, args.revision)
+        path = args.lists_dir / f"{split}_list.txt"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing {path}. Run python -m src.data.download first.")
         reports[split], counts = inspect_list(path)
         identities[split] = set(counts)
         with (args.output / f"{split}_identity_counts.csv").open(
@@ -114,8 +96,7 @@ def main():
             writer.writerow(["identity", "unique_image_paths"])
             writer.writerows(sorted(counts.items()))
     reports["identity_overlap"] = sorted(identities["train"] & identities["test"])
-    reports["source"] = REPO_ID
-    reports["revision"] = args.revision
+    reports["lists_dir"] = str(args.lists_dir.resolve())
     reports["limitations"] = (
         "Counts describe filename lists only. Image existence, quality and pixel "
         "duplicates have not been checked. Duplicate lines count once per image path.")

@@ -81,7 +81,7 @@ def make_loader(dataset, batch_size, workers, sampler=None):
         sampler=sampler,
         shuffle=False,
         num_workers=workers,
-        pin_memory=True,
+        pin_memory=torch.cuda.is_available(),
         drop_last=False,
         **options,
     )
@@ -137,6 +137,7 @@ def validate(model, head, loader):
     model.eval()
     head.eval()
 
+    device = next(model.parameters()).device
     correct = 0
     count = 0
     loss_sum = 0.0
@@ -147,10 +148,10 @@ def validate(model, head, loader):
         if STOP:
             return None
 
-        images = images.cuda(non_blocking=True)
-        labels = labels.cuda(non_blocking=True)
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
 
-        with torch.autocast("cuda", dtype=torch.float16):
+        with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
             embeddings = model(images)
             margin_logits = head(embeddings, labels)
 
@@ -220,6 +221,7 @@ def save_diagnostics(diagnostics, output):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--workers", type=int, default=8)
@@ -239,7 +241,8 @@ def main():
     parser.add_argument("--resume", default=None)
     args = parser.parse_args()
 
-    if not torch.cuda.is_available():
+    device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable.")
 
     if (
@@ -311,13 +314,13 @@ def main():
             "Warm-up must be shorter than the total training budget."
         )
 
-    model = MobileFaceNet(embedding_dim=128).cuda()
+    model = MobileFaceNet(embedding_dim=128).to(device)
     head = ArcFaceHead(
         embedding_dim=128,
         num_classes=metadata["num_classes"],
         scale=args.scale,
         margin=0.0 if args.margin_warmup_steps > 0 else args.margin,
-    ).cuda()
+    ).to(device)
 
     parameters = list(model.parameters()) + list(head.parameters())
 
@@ -345,7 +348,7 @@ def main():
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lr_factor,
     )
-    scaler = torch.amp.GradScaler("cuda")
+    scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
     criterion = nn.CrossEntropyLoss()
 
     # Include the experiment settings so --resume cannot mix runs.
@@ -455,7 +458,8 @@ def main():
     environment = {
         "python": sys.version, "platform": platform.platform(),
         "packages": {name: version(name) for name in ("torch", "torchvision", "numpy", "Pillow")},
-        "gpu": torch.cuda.get_device_name(0), "cuda": torch.version.cuda,
+        "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None,
+        "device": str(device), "cuda": torch.version.cuda,
         "git_revision": revision.stdout.strip() if revision and revision.returncode == 0 else None,
         "source_sha256": {p.relative_to(repository).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in source_files},
@@ -464,7 +468,7 @@ def main():
     }
     (output / "run_environment.json").write_text(json.dumps(environment, indent=2))
     print("Architecture:", config["architecture"])
-    print("GPU:", torch.cuda.get_device_name(0))
+    print("Device:", torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU")
     print(f"Training images: {len(train_data):,}")
     print(f"Validation images: {len(val_data):,}")
     print("Classes:", metadata["num_classes"])
@@ -495,8 +499,8 @@ def main():
         )
 
         for images, labels in train_loader:
-            images = images.cuda(non_blocking=True)
-            labels = labels.cuda(non_blocking=True)
+            images = images.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
             optimizer.zero_grad(set_to_none=True)
 
             # global_step counts attempted minibatches; it survives --resume.
@@ -509,7 +513,7 @@ def main():
             head.set_margin(current_margin)
 
             should_log = global_step == 0 or (global_step + 1) % args.log_every == 0
-            with torch.autocast("cuda", dtype=torch.float16):
+            with torch.autocast(device.type, dtype=torch.float16, enabled=device.type == "cuda"):
                 embeddings = model(images)
                 logits = head(embeddings, labels)
                 loss = criterion(logits, labels)

@@ -8,6 +8,14 @@ from huggingface_hub import get_token, snapshot_download
 
 REPO_ID = "ProgramComputer/VGGFace2"
 REVISION = "ad5f6b5a5f560621fd7efb9b79c956d27d427a08"
+REQUIRED_FILES = (
+    "data/vggface2_train.tar.gz",
+    "data/vggface2_test.tar.gz",
+    "meta/identity_meta.csv",
+    "meta/train_list.txt",
+    "meta/test_list.txt",
+    "meta/bb_landmark.tar.gz",
+)
 
 
 def main() -> None:
@@ -37,17 +45,10 @@ def main() -> None:
         local_dir=str(args.output_dir),
         token=True,
         max_workers=2,
+        allow_patterns=list(REQUIRED_FILES),
     )
 
-    expected = [
-        "data/vggface2_train.tar.gz",
-        "data/vggface2_test.tar.gz",
-        "meta/identity_meta.csv",
-        "meta/train_list.txt",
-        "meta/test_list.txt",
-    ]
-
-    for relative_path in expected:
+    for relative_path in REQUIRED_FILES:
         path = args.output_dir / relative_path
         if not path.is_file() or path.stat().st_size == 0:
             raise RuntimeError(f"Missing or empty file: {path}")
